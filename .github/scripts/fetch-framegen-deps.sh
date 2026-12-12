@@ -41,6 +41,7 @@ print(match[0])
 
 echo "== ncnn =="
 url="$(asset_url Tencent/ncnn '-android.zip')"
+NCNN_ASSET="$url"
 echo "downloading $url"
 curl -fsSL "${AUTH[@]}" "$url" -o "$WORK/ncnn.zip"
 unzip -q "$WORK/ncnn.zip" -d "$WORK/ncnn"
@@ -74,3 +75,21 @@ mkdir -p "$RIFE_DEST"
 cp "$param" "$RIFE_DEST/flownet.param"
 cp "$bin" "$RIFE_DEST/flownet.bin"
 echo "installed RIFE v4.6 model"
+
+echo "== diagnostics =="
+echo "ncnn asset: $NCNN_ASSET"
+for abi_dir in "$NCNN_DEST"/*/; do
+	abi="$(basename "$abi_dir")"
+	lib="$abi_dir/lib/libncnn.a"
+	if [ ! -f "$lib" ]; then
+		echo "$abi: libncnn.a MISSING"
+		continue
+	fi
+	echo "$abi: libncnn.a $(du -h "$lib" | cut -f1)"
+	if command -v nm >/dev/null 2>&1; then
+		echo "$abi: undefined vk*      = $(nm -u "$lib" 2>/dev/null | grep -c ' vk' || true)"
+		echo "$abi: undefined __kmpc*  = $(nm -u "$lib" 2>/dev/null | grep -c '__kmpc' || true)"
+		echo "$abi: undefined omp_*    = $(nm -u "$lib" 2>/dev/null | grep -c ' omp_' || true)"
+		echo "$abi: undefined cv::*    = $(nm -u "$lib" 2>/dev/null | grep -c ' cv::' || true)"
+	fi
+done
