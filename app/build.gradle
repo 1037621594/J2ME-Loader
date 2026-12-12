@@ -21,7 +21,10 @@ android {
         externalNativeBuild {
             ndkBuild {
                 // ndk-build defaults to APP_STL=none; the prebuilt ncnn needs libc++.
-                arguments 'APP_STL=c++_static'
+                // The prebuilt ncnn is built for API 21 and references libc symbols
+                // (getauxval, fegetround, __strlen_chk...) missing from the API 16
+                // stubs that 32-bit ABIs would otherwise be linked against.
+                arguments 'APP_STL=c++_static', 'APP_PLATFORM=android-21'
             }
         }
     }
