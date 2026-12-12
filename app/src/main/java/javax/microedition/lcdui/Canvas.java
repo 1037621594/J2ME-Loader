@@ -22,6 +22,7 @@ package javax.microedition.lcdui;
 import static android.opengl.GLES20.*;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -47,6 +48,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -280,10 +282,11 @@ public abstract class Canvas extends Displayable {
 		}
 		if (enabled) {
 			if (frameInterpolator == null) {
-				frameInterpolator = new FrameInterpolator();
+				frameInterpolator = createFrameInterpolator(FrameInterpolator.MODE_RIFE);
+			} else {
+				frameInterpolator.setPixelSnap(frameGenPixelSnap);
+				frameInterpolator.setMode(FrameInterpolator.MODE_RIFE);
 			}
-			frameInterpolator.setPixelSnap(frameGenPixelSnap);
-			frameInterpolator.setMode(FrameInterpolator.MODE_RIFE);
 		} else if (frameInterpolator != null) {
 			frameInterpolator.release();
 			frameInterpolator = null;
@@ -600,9 +603,7 @@ public abstract class Canvas extends Displayable {
 				glesView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
 				renderer.setView(glesView);
 				if (frameGenMode != FrameInterpolator.MODE_OFF) {
-					frameInterpolator = new FrameInterpolator();
-					frameInterpolator.setPixelSnap(frameGenPixelSnap);
-					frameInterpolator.setMode(frameGenMode);
+					frameInterpolator = createFrameInterpolator(frameGenMode);
 				}
 				innerView = glesView;
 			} else {
@@ -639,6 +640,24 @@ public abstract class Canvas extends Displayable {
 			frameInterpolator.release();
 			frameInterpolator = null;
 		}
+	}
+
+	private FrameInterpolator createFrameInterpolator(int mode) {
+		FrameInterpolator interpolator = new FrameInterpolator();
+		interpolator.setPixelSnap(frameGenPixelSnap);
+		interpolator.setUnavailableListener(reason -> new Handler(Looper.getMainLooper()).post(() -> {
+			FpsCounter counter = fpsCounter;
+			if (counter != null) {
+				counter.setShowGameFps(false);
+			}
+			Context context = ContextHolder.getAppContext();
+			if (context != null) {
+				Toast.makeText(context, context.getString(R.string.frame_gen_unavailable, reason),
+						Toast.LENGTH_LONG).show();
+			}
+		}));
+		interpolator.setMode(mode);
+		return interpolator;
 	}
 
 	private boolean isFrameGenActive() {

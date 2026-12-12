@@ -45,6 +45,7 @@ public final class RifeNative {
 
 	private static boolean initialized;
 	private static boolean failed;
+	private static String lastError = "";
 
 	static {
 		boolean loaded;
@@ -53,9 +54,17 @@ public final class RifeNative {
 			loaded = true;
 		} catch (Throwable t) {
 			Log.w(TAG, "native library is not available: " + t);
+			lastError = "native library is not in this build";
 			loaded = false;
 		}
 		LIBRARY_LOADED = loaded;
+	}
+
+	/**
+	 * @return why {@link #init()} failed, empty if it did not
+	 */
+	public static synchronized String getLastError() {
+		return lastError;
 	}
 
 	private RifeNative() {
@@ -83,6 +92,7 @@ public final class RifeNative {
 		try {
 			File dir = prepareModelDir();
 			if (dir == null) {
+				lastError = "model files are not in this build";
 				failed = true;
 				return false;
 			}
@@ -91,12 +101,14 @@ public final class RifeNative {
 					new File(dir, BIN_NAME).getAbsolutePath(), threads);
 			if (!ok) {
 				Log.w(TAG, "model initialization failed");
+				lastError = "model failed to load";
 				failed = true;
 			}
 			initialized = ok;
 			return ok;
 		} catch (Throwable t) {
 			Log.e(TAG, "init failed", t);
+			lastError = String.valueOf(t);
 			failed = true;
 			return false;
 		}

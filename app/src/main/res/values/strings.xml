@@ -99,6 +99,7 @@
     <string name="pref_frame_gen_rife">RIFE (AI interpolation)</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">Keep pixel edges</string>
     <string name="action_frame_gen">Frame generation</string>
+    <string name="frame_gen_unavailable">Frame generation is unavailable: %1$s</string>
     <string name="turbo_mode">Turbo mode (unlimited FPS)</string>
     <string name="game_speed_toggle">Speed up</string>
     <string name="game_speed">Game speed</string>

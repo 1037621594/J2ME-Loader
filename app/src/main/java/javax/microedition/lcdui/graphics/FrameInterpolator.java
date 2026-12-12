@@ -121,6 +121,7 @@ public class FrameInterpolator {
 	private final Thread worker;
 	private volatile boolean running = true;
 	private boolean modelRequested;
+	private volatile UnavailableListener unavailableListener;
 	private volatile boolean pixelSnap = true;
 	private final long displayIntervalNanos;
 
@@ -130,6 +131,15 @@ public class FrameInterpolator {
 		worker.setDaemon(true);
 		worker.setPriority(Thread.NORM_PRIORITY - 1);
 		worker.start();
+	}
+
+	/** Called from the worker thread when frame generation turns itself off. */
+	public interface UnavailableListener {
+		void onUnavailable(String reason);
+	}
+
+	public void setUnavailableListener(UnavailableListener listener) {
+		this.unavailableListener = listener;
 	}
 
 	public void setMode(int mode) {
@@ -436,6 +446,10 @@ public class FrameInterpolator {
 				if (!RifeNative.init()) {
 					Log.w(TAG, "RIFE is not available, frame generation disabled");
 					mode = MODE_OFF;
+					UnavailableListener listener = unavailableListener;
+					if (listener != null) {
+						listener.onUnavailable(RifeNative.getLastError());
+					}
 					continue;
 				}
 				Log.i(TAG, "RIFE model loaded in " + (System.nanoTime() - start) / 1_000_000L + " ms");
