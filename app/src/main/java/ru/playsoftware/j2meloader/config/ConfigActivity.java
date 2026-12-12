@@ -228,12 +228,14 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.shaderRoot.setVisibility(View.GONE);
 						binding.frameGenSelector.setEnabled(false);
 						binding.frameGenMaxFpsSelector.setEnabled(false);
+						binding.frameGenPrecisionSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
 						break;
 					case 1:
 						binding.parallelScreenRedrawingToggle.setVisibility(View.GONE);
 						binding.frameGenSelector.setEnabled(true);
 						binding.frameGenMaxFpsSelector.setEnabled(true);
+						binding.frameGenPrecisionSelector.setEnabled(true);
 						binding.frameGenPixelSnapToggle.setEnabled(true);
 						initShaderSpinner();
 						break;
@@ -242,6 +244,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.shaderRoot.setVisibility(View.GONE);
 						binding.frameGenSelector.setEnabled(false);
 						binding.frameGenMaxFpsSelector.setEnabled(false);
+						binding.frameGenPrecisionSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
 				}
 			}
@@ -588,6 +591,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 		binding.graphicalModeSelector.setSelection(params.graphicsMode);
 		binding.frameGenSelector.setSelection(params.frameGenMode);
 		binding.frameGenMaxFpsSelector.setSelection(frameGenMaxFpsPosition(params.frameGenMaxFps));
+		binding.frameGenPrecisionSelector.setSelection(params.frameGenBlockSize == 4 ? 1 : 0);
 		binding.frameGenPixelSnapToggle.setChecked(params.frameGenPixelSnap);
 		binding.showFpsToggle.setChecked(params.showFps);
 		binding.shaderSelector.setSelection(0);
@@ -664,6 +668,8 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 				params.frameGenMode = binding.frameGenSelector.getSelectedItemPosition();
 				params.frameGenMaxFps = getResources().getIntArray(R.array.pref_frame_gen_max_fps_values)[
 						binding.frameGenMaxFpsSelector.getSelectedItemPosition()];
+				params.frameGenBlockSize = getResources().getIntArray(R.array.pref_frame_gen_block_size_values)[
+						binding.frameGenPrecisionSelector.getSelectedItemPosition()];
 				params.frameGenPixelSnap = binding.frameGenPixelSnapToggle.isChecked();
 			} else {
 				params.frameGenMode = 0;

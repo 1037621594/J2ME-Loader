@@ -99,6 +99,9 @@
     <string name="pref_frame_gen_gpu">GPU motion interpolation</string>
     <string name="PREF_FRAME_GEN_MAX_FPS">Max output FPS:</string>
     <string name="pref_frame_gen_max_fps_auto">Display refresh rate</string>
+    <string name="PREF_FRAME_GEN_PRECISION">Motion estimation:</string>
+    <string name="pref_frame_gen_precision_standard">Standard</string>
+    <string name="pref_frame_gen_precision_fine">Fine (slower)</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">Keep pixel edges</string>
     <string name="action_frame_gen">Frame generation</string>
     <string name="frame_gen_unavailable">Frame generation is unavailable: %1$s</string>

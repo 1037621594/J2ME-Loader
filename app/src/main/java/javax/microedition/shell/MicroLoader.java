@@ -305,6 +305,7 @@ public class MicroLoader {
 			Canvas.setFrameGen(params.frameGenMode);
 			Canvas.setFrameGenPixelSnap(params.frameGenPixelSnap);
 			Canvas.setFrameGenMaxFps(params.frameGenMaxFps);
+			Canvas.setFrameGenBlockSize(params.frameGenBlockSize);
 			Canvas.setForceFullscreen(params.forceFullscreen);
 			Canvas.setShowFps(params.showFps);
 			Canvas.setLimitFps(params.fpsLimit);

@@ -73,6 +73,14 @@
         <item>120</item>
         <item>144</item>
     </integer-array>
+    <string-array name="pref_frame_gen_precision_entries" tools:ignore="InconsistentArrays">
+        <item>@string/pref_frame_gen_precision_standard</item>
+        <item>@string/pref_frame_gen_precision_fine</item>
+    </string-array>
+    <integer-array name="pref_frame_gen_block_size_values">
+        <item>8</item>
+        <item>4</item>
+    </integer-array>
     <string-array name="pref_scale_type_entries" >
         <item>@string/pref_screen_scale_type_none</item>
         <item>@string/pref_screen_scale_type_fit</item>

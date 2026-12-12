@@ -142,6 +142,7 @@ public abstract class Canvas extends Displayable {
 	private static int frameGenMode;
 	private static boolean frameGenPixelSnap = true;
 	private static int frameGenMaxFps;
+	private static int frameGenBlockSize = 8;
 
 	private final Object bufferLock = new Object();
 	private final Object surfaceLock = new Object();
@@ -285,6 +286,19 @@ public abstract class Canvas extends Displayable {
 	}
 
 	/**
+	 * Motion estimation block edge for GPU frame generation.
+	 *
+	 * @param size 8 for standard, 4 for fine (slower, cleaner moving edges)
+	 */
+	public static void setFrameGenBlockSize(int size) {
+		Canvas.frameGenBlockSize = size == 4 ? 4 : 8;
+	}
+
+	public static int getFrameGenBlockSize() {
+		return frameGenBlockSize;
+	}
+
+	/**
 	 * Enables or disables frame generation for this canvas at runtime.
 	 * Only the OpenGL ES graphics mode supports it.
 	 *
@@ -300,6 +314,7 @@ public abstract class Canvas extends Displayable {
 			} else {
 				frameInterpolator.setPixelSnap(frameGenPixelSnap);
 				frameInterpolator.setMaxFps(frameGenMaxFps);
+				frameInterpolator.setBlockSize(frameGenBlockSize);
 				frameInterpolator.setMode(FrameInterpolator.MODE_GPU);
 			}
 		} else {
@@ -669,6 +684,7 @@ public abstract class Canvas extends Displayable {
 		FrameInterpolator interpolator = new FrameInterpolator();
 		interpolator.setPixelSnap(frameGenPixelSnap);
 		interpolator.setMaxFps(frameGenMaxFps);
+		interpolator.setBlockSize(frameGenBlockSize);
 		interpolator.setUnavailableListener(reason -> new Handler(Looper.getMainLooper()).post(() -> {
 			FpsCounter counter = fpsCounter;
 			if (counter != null) {

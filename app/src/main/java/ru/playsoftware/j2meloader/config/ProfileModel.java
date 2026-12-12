@@ -92,6 +92,10 @@ public class ProfileModel {
 	@SerializedName("FrameGenMaxFps")
 	public int frameGenMaxFps;
 
+	/** Motion estimation block size for GPU frame generation: 8 - standard, 4 - fine */
+	@SerializedName("FrameGenBlockSize")
+	public int frameGenBlockSize;
+
 	@SerializedName("ParallelRedrawScreen")
 	public boolean parallelRedrawScreen;
 

@@ -32,7 +32,7 @@ import static android.opengl.GLES20.*;
  * Two passes, both drawing a full screen quad into a framebuffer object:
  * <ol>
  * <li>Motion estimation, once per pair of game frames: one fragment per
- * {@link #BLOCK}x{@link #BLOCK} block searches the displacement that matches
+ * block (8x8 or 4x4 pixels) searches the displacement that matches
  * the block of the previous frame best in the current one (coarse search with
  * a step of 2 pixels, then a +-1 pixel refinement). The result is a small
  * texture holding one vector per block.</li>
@@ -51,7 +51,7 @@ import static android.opengl.GLES20.*;
 final class GpuFrameGen {
 	private static final String TAG = GpuFrameGen.class.getName();
 
-	static final int BLOCK = 8;
+	private static final int DEFAULT_BLOCK = 8;
 	/** Attribute location of the quad position, chosen to stay away from the usual 0 and 1. */
 	private static final int ATTR_POS = 2;
 
@@ -80,7 +80,7 @@ final class GpuFrameGen {
 			+ "    float c = 0.0;\n"
 			+ "    for (int j = 0; j < 4; j++) {\n"
 			+ "        for (int i = 0; i < 4; i++) {\n"
-			+ "            vec2 p = o + vec2(float(i), float(j)) * 2.0;\n"
+			+ "            vec2 p = o + vec2(float(i), float(j)) * (uBlock * 0.25);\n"
 			+ "            c += dot(abs(fetch(uPrev, p) - fetch(uCurr, p + d)), vec3(1.0));\n"
 			+ "        }\n"
 			+ "    }\n"
@@ -90,7 +90,7 @@ final class GpuFrameGen {
 			+ "    float c = 0.0;\n"
 			+ "    for (int j = 0; j < 8; j++) {\n"
 			+ "        for (int i = 0; i < 8; i++) {\n"
-			+ "            vec2 p = o + vec2(float(i), float(j));\n"
+			+ "            vec2 p = o + vec2(float(i), float(j)) * (uBlock * 0.125);\n"
 			+ "            c += dot(abs(fetch(uPrev, p) - fetch(uCurr, p + d)), vec3(1.0));\n"
 			+ "        }\n"
 			+ "    }\n"
@@ -126,46 +126,84 @@ final class GpuFrameGen {
 			+ "}\n";
 
 	private static final String FRAGMENT_WARP = HEADER
-			+ "uniform sampler2D uField;\n"
-			+ "uniform vec2 uFieldSize;\n"
-			+ "uniform float uT;\n"
-			+ "uniform float uSnap;\n"
-			+ "vec2 mvAt(vec2 p) {\n"
-			+ "    vec2 b = clamp(floor(p / uBlock), vec2(0.0), uFieldSize - 1.0);\n"
-			+ "    vec4 f = texture2D(uField, (b + 0.5) / uFieldSize);\n"
-			+ "    return floor(f.rg * 255.0 + 0.5) - 127.0;\n"
-			+ "}\n"
-			+ "vec2 fromPrev(vec2 p, vec2 mv) {\n"
-			+ "    return floor(p - uT * mv + 0.5);\n"
-			+ "}\n"
-			+ "vec2 fromCurr(vec2 p, vec2 mv) {\n"
-			+ "    return floor(p + (1.0 - uT) * mv + 0.5);\n"
-			+ "}\n"
-			+ "float err(vec2 p, vec2 mv) {\n"
-			+ "    return dot(abs(fetch(uPrev, fromPrev(p, mv)) - fetch(uCurr, fromCurr(p, mv))), vec3(1.0));\n"
-			+ "}\n"
-			+ "void main() {\n"
-			+ "    vec2 p = floor(gl_FragCoord.xy);\n"
-			+ "    vec2 mv0 = mvAt(p);\n"
-			+ "    vec2 mv1 = mvAt(p - uT * mv0);\n"
-			+ "    vec2 mv = vec2(0.0);\n"
-			+ "    float best = err(p, mv);\n"
-			+ "    float e0 = err(p, mv0);\n"
-			+ "    if (e0 + 0.05 < best) {\n"
-			+ "        best = e0;\n"
-			+ "        mv = mv0;\n"
-			+ "    }\n"
-			+ "    float e1 = err(p, mv1);\n"
-			+ "    if (e1 + 0.05 < best) {\n"
-			+ "        best = e1;\n"
-			+ "        mv = mv1;\n"
-			+ "    }\n"
-			+ "    vec3 a = fetch(uPrev, fromPrev(p, mv));\n"
-			+ "    vec3 b = fetch(uCurr, fromCurr(p, mv));\n"
-			+ "    vec3 nearest = uT < 0.5 ? fetch(uPrev, p) : fetch(uCurr, p);\n"
-			+ "    vec3 moved = uSnap > 0.5 ? (uT < 0.5 ? a : b) : mix(a, b, uT);\n"
-			+ "    gl_FragColor = vec4(best > 0.4 ? nearest : moved, 1.0);\n"
-			+ "}\n";
+			+ "uniform sampler2D uField;
+"
+			+ "uniform vec2 uFieldSize;
+"
+			+ "uniform float uT;
+"
+			+ "uniform float uSnap;
+"
+			+ "vec2 mvAtBlock(vec2 b) {
+"
+			+ "    b = clamp(b, vec2(0.0), uFieldSize - 1.0);
+"
+			+ "    vec4 f = texture2D(uField, (b + 0.5) / uFieldSize);
+"
+			+ "    return floor(f.rg * 255.0 + 0.5) - 127.0;
+"
+			+ "}
+"
+			+ "vec2 fromPrev(vec2 p, vec2 mv) {
+"
+			+ "    return floor(p - uT * mv + 0.5);
+"
+			+ "}
+"
+			+ "vec2 fromCurr(vec2 p, vec2 mv) {
+"
+			+ "    return floor(p + (1.0 - uT) * mv + 0.5);
+"
+			+ "}
+"
+			+ "float err(vec2 p, vec2 mv) {
+"
+			+ "    return dot(abs(fetch(uPrev, fromPrev(p, mv)) - fetch(uCurr, fromCurr(p, mv))), vec3(1.0));
+"
+			+ "}
+"
+			+ "void main() {
+"
+			+ "    vec2 p = floor(gl_FragCoord.xy);
+"
+			+ "    vec2 b0 = floor(p / uBlock);
+"
+			+ "    vec2 mv = vec2(0.0);
+"
+			+ "    float best = err(p, mv);
+"
+			+ "    for (int j = 0; j < 5; j++) {
+"
+			+ "        for (int i = 0; i < 5; i++) {
+"
+			+ "            vec2 c = mvAtBlock(b0 + vec2(float(i) - 2.0, float(j) - 2.0));
+"
+			+ "            float e = err(p, c);
+"
+			+ "            if (e + 0.05 < best) {
+"
+			+ "                best = e;
+"
+			+ "                mv = c;
+"
+			+ "            }
+"
+			+ "        }
+"
+			+ "    }
+"
+			+ "    vec3 a = fetch(uPrev, fromPrev(p, mv));
+"
+			+ "    vec3 b = fetch(uCurr, fromCurr(p, mv));
+"
+			+ "    vec3 moved = uSnap > 0.5 ? (uT < 0.5 ? a : b) : mix(a, b, uT);
+"
+			+ "    vec3 fallback = uT < 0.5 ? fetch(uPrev, p) : fetch(uCurr, p);
+"
+			+ "    gl_FragColor = vec4(best > 0.12 ? fallback : moved, 1.0);
+"
+			+ "}
+";
 
 	private final FloatBuffer quad = ByteBuffer.allocateDirect(8 * 4)
 			.order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -192,6 +230,7 @@ final class GpuFrameGen {
 	private int fieldHeight;
 	private boolean hasFrames;
 	private boolean fieldValid;
+	private int blockSize = DEFAULT_BLOCK;
 
 	private final int[] savedProgram = new int[1];
 	private final int[] savedFbo = new int[1];
@@ -210,6 +249,25 @@ final class GpuFrameGen {
 
 	String getError() {
 		return error;
+	}
+
+	/**
+	 * Sets the motion estimation block edge in pixels (8 = standard, 4 = fine).
+	 *
+	 * @return true if the size changed, so the current frame pair must be uploaded again
+	 */
+	boolean setBlockSize(int size) {
+		int normalized = size == 4 ? 4 : DEFAULT_BLOCK;
+		if (normalized == blockSize) {
+			return false;
+		}
+		blockSize = normalized;
+		// the motion field resolution depends on the block size: force reallocation
+		width = 0;
+		height = 0;
+		hasFrames = false;
+		fieldValid = false;
+		return true;
 	}
 
 	/**
@@ -369,7 +427,7 @@ final class GpuFrameGen {
 		glUniform1i(uEstPrev, 0);
 		glUniform1i(uEstCurr, 1);
 		glUniform2f(uEstSize, width, height);
-		glUniform1f(uEstBlock, BLOCK);
+		glUniform1f(uEstBlock, blockSize);
 		drawQuad();
 	}
 
@@ -385,7 +443,7 @@ final class GpuFrameGen {
 		glUniform1i(uWarpField, 2);
 		glUniform2f(uWarpSize, width, height);
 		glUniform2f(uWarpFieldSize, fieldWidth, fieldHeight);
-		glUniform1f(uWarpBlock, BLOCK);
+		glUniform1f(uWarpBlock, blockSize);
 		glUniform1f(uWarpT, t);
 		glUniform1f(uWarpSnap, snap ? 1f : 0f);
 		drawQuad();
@@ -406,8 +464,8 @@ final class GpuFrameGen {
 	private boolean allocate(int w, int h) {
 		width = w;
 		height = h;
-		fieldWidth = (w + BLOCK - 1) / BLOCK;
-		fieldHeight = (h + BLOCK - 1) / BLOCK;
+		fieldWidth = (w + blockSize - 1) / blockSize;
+		fieldHeight = (h + blockSize - 1) / blockSize;
 		hasFrames = false;
 
 		glActiveTexture(GL_TEXTURE0);

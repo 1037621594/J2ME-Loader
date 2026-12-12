@@ -64,6 +64,7 @@ public class FrameInterpolator {
 
 	private volatile int mode = MODE_OFF;
 	private volatile boolean pixelSnap = true;
+	private volatile int blockSize = 8;
 	private volatile int maxFps;
 	private volatile UnavailableListener unavailableListener;
 	private final long displayIntervalNanos;
@@ -117,6 +118,14 @@ public class FrameInterpolator {
 
 	public boolean isPixelSnap() {
 		return pixelSnap;
+	}
+
+	/**
+	 * Motion estimation block edge in pixels: 8 (standard) or 4 (fine, slower).
+	 * Finer blocks track moving object edges more accurately, reducing ghosting.
+	 */
+	public void setBlockSize(int size) {
+		this.blockSize = size == 4 ? 4 : 8;
 	}
 
 	/**
@@ -207,6 +216,9 @@ public class FrameInterpolator {
 			}
 			if (!gpu.isReady() && !gpu.init()) {
 				return fail();
+			}
+			if (gpu.setBlockSize(blockSize)) {
+				uploadedPairId = -1;
 			}
 			if (uploadedPairId != pairId) {
 				if (!gpu.setFrames(prevBitmap, currBitmap, uploadedPairId == pairId - 1)) {

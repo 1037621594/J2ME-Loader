@@ -85,6 +85,9 @@
     <string name="pref_frame_gen_gpu">GPU 运动补偿插帧</string>
     <string name="PREF_FRAME_GEN_MAX_FPS">最大输出帧率:</string>
     <string name="pref_frame_gen_max_fps_auto">跟随屏幕刷新率</string>
+    <string name="PREF_FRAME_GEN_PRECISION">运动估计精度:</string>
+    <string name="pref_frame_gen_precision_standard">标准</string>
+    <string name="pref_frame_gen_precision_fine">精细（较慢）</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">保持像素硬边</string>
     <string name="action_frame_gen">帧生成</string>
     <string name="frame_gen_unavailable">帧生成不可用：%1$s</string>
