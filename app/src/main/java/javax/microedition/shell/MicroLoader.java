@@ -245,7 +245,7 @@ public class MicroLoader {
 	}
 
 	void setFrameGenEnabled(boolean enabled) {
-		Canvas.setFrameGen(enabled ? FrameInterpolator.MODE_RIFE : FrameInterpolator.MODE_OFF);
+		Canvas.setFrameGen(enabled ? FrameInterpolator.MODE_GPU : FrameInterpolator.MODE_OFF);
 	}
 
 	boolean isFrameGenEnabled() {
@@ -304,6 +304,7 @@ public class MicroLoader {
 			Canvas.setShaderFilter(shader);
 			Canvas.setFrameGen(params.frameGenMode);
 			Canvas.setFrameGenPixelSnap(params.frameGenPixelSnap);
+			Canvas.setFrameGenMaxFps(params.frameGenMaxFps);
 			Canvas.setForceFullscreen(params.forceFullscreen);
 			Canvas.setShowFps(params.showFps);
 			Canvas.setLimitFps(params.fpsLimit);

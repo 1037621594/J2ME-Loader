@@ -40,14 +40,6 @@ jobs:
             'storeFile=../ci-debug.keystore' \
             'storePassword=J2ME-Loader-CI-2026' > keystore.properties
 
-      - name: Fetch frame generation dependencies (ncnn + RIFE model)
-        # Optional: when the download fails the native module is skipped and the
-        # APK is built without frame generation.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/fetch-framegen-deps.sh
-
       - name: Build DevDebug APK
         run: |
           chmod +x gradlew

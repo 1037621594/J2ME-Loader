@@ -82,7 +82,9 @@
     <string name="PREF_LIMIT_FPS">限制 FPS</string>
     <string name="PREF_FRAME_GEN">帧生成:</string>
     <string name="pref_frame_gen_off">关闭</string>
-    <string name="pref_frame_gen_rife">RIFE（AI 插帧）</string>
+    <string name="pref_frame_gen_gpu">GPU 运动补偿插帧</string>
+    <string name="PREF_FRAME_GEN_MAX_FPS">最大输出帧率:</string>
+    <string name="pref_frame_gen_max_fps_auto">跟随屏幕刷新率</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">保持像素硬边</string>
     <string name="action_frame_gen">帧生成</string>
     <string name="frame_gen_unavailable">帧生成不可用：%1$s</string>

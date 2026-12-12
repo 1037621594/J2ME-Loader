@@ -141,6 +141,7 @@ public abstract class Canvas extends Displayable {
 	private static int screenGravity;
 	private static int frameGenMode;
 	private static boolean frameGenPixelSnap = true;
+	private static int frameGenMaxFps;
 
 	private final Object bufferLock = new Object();
 	private final Object surfaceLock = new Object();
@@ -162,7 +163,7 @@ public abstract class Canvas extends Displayable {
 	private boolean sizeChangedCalled;
 	private Image offscreen;
 	private Image offscreenCopy;
-	private FrameInterpolator frameInterpolator;
+	private volatile FrameInterpolator frameInterpolator;
 	private int onX, onY, onWidth, onHeight;
 	private long lastFrameTime = System.currentTimeMillis();
 	private Handler uiHandler;
@@ -249,7 +250,7 @@ public abstract class Canvas extends Displayable {
 	 * Enables frame generation (interpolation between game frames).
 	 * Only supported by the OpenGL ES graphics mode.
 	 *
-	 * @param mode {@link FrameInterpolator#MODE_OFF} or {@link FrameInterpolator#MODE_RIFE}
+	 * @param mode {@link FrameInterpolator#MODE_OFF} or {@link FrameInterpolator#MODE_GPU}
 	 */
 	public static void setFrameGen(int mode) {
 		Canvas.frameGenMode = mode;
@@ -271,10 +272,23 @@ public abstract class Canvas extends Displayable {
 	}
 
 	/**
+	 * Highest frame rate presented while frame generation is active.
+	 *
+	 * @param fps frames per second, 0 for the display refresh rate
+	 */
+	public static void setFrameGenMaxFps(int fps) {
+		Canvas.frameGenMaxFps = Math.max(0, fps);
+	}
+
+	public static int getFrameGenMaxFps() {
+		return frameGenMaxFps;
+	}
+
+	/**
 	 * Enables or disables frame generation for this canvas at runtime.
 	 * Only the OpenGL ES graphics mode supports it.
 	 *
-	 * @param enabled true to generate frames with RIFE
+	 * @param enabled true to generate frames on the GPU
 	 */
 	public void setFrameGenEnabled(boolean enabled) {
 		if (renderer == null) {
@@ -282,14 +296,14 @@ public abstract class Canvas extends Displayable {
 		}
 		if (enabled) {
 			if (frameInterpolator == null) {
-				frameInterpolator = createFrameInterpolator(FrameInterpolator.MODE_RIFE);
+				frameInterpolator = createFrameInterpolator(FrameInterpolator.MODE_GPU);
 			} else {
 				frameInterpolator.setPixelSnap(frameGenPixelSnap);
-				frameInterpolator.setMode(FrameInterpolator.MODE_RIFE);
+				frameInterpolator.setMaxFps(frameGenMaxFps);
+				frameInterpolator.setMode(FrameInterpolator.MODE_GPU);
 			}
-		} else if (frameInterpolator != null) {
-			frameInterpolator.release();
-			frameInterpolator = null;
+		} else {
+			releaseFrameInterpolator();
 		}
 		if (fpsCounter != null) {
 			fpsCounter.setShowGameFps(isFrameGenActive());
@@ -636,15 +650,25 @@ public abstract class Canvas extends Displayable {
 		super.clearDisplayableView();
 		layout = null;
 		innerView = null;
-		if (frameInterpolator != null) {
-			frameInterpolator.release();
-			frameInterpolator = null;
+		releaseFrameInterpolator();
+	}
+
+	private void releaseFrameInterpolator() {
+		FrameInterpolator interpolator = frameInterpolator;
+		frameInterpolator = null;
+		if (interpolator == null) {
+			return;
+		}
+		interpolator.release();
+		if (renderer != null) {
+			renderer.queueGlEvent(interpolator::releaseGl);
 		}
 	}
 
 	private FrameInterpolator createFrameInterpolator(int mode) {
 		FrameInterpolator interpolator = new FrameInterpolator();
 		interpolator.setPixelSnap(frameGenPixelSnap);
+		interpolator.setMaxFps(frameGenMaxFps);
 		interpolator.setUnavailableListener(reason -> new Handler(Looper.getMainLooper()).post(() -> {
 			FpsCounter counter = fpsCounter;
 			if (counter != null) {
@@ -919,6 +943,10 @@ public abstract class Canvas extends Displayable {
 			if (shaderFilter != null && shaderFilter.values != null) {
 				glUniform4fv(program.uSetting, 1, shaderFilter.values, 0);
 			}
+			FrameInterpolator interpolator = frameInterpolator;
+			if (interpolator != null) {
+				interpolator.onSurfaceCreated();
+			}
 			isStarted = true;
 		}
 
@@ -931,9 +959,13 @@ public abstract class Canvas extends Displayable {
 		@Override
 		public void onDrawFrame(GL10 gl) {
 			glClear(GL_COLOR_BUFFER_BIT);
-			Bitmap frame = frameInterpolator == null ? null : frameInterpolator.getFrame(System.nanoTime());
-			if (frame != null) {
-				GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame, 0);
+			FrameInterpolator interpolator = frameInterpolator;
+			if (interpolator != null && interpolator.render(System.nanoTime(), bgTextureId[0])) {
+				// the interpolation passes used their own vertex arrays and uniforms
+				Bitmap bitmap = offscreenCopy.getBitmap();
+				synchronized (vbo) {
+					program.loadVbo(vbo, bitmap.getWidth(), bitmap.getHeight());
+				}
 			} else {
 				synchronized (bufferLock) {
 					GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, offscreenCopy.getBitmap(), 0);
@@ -967,11 +999,18 @@ public abstract class Canvas extends Displayable {
 			private boolean posted;
 			private final Choreographer.FrameCallback callback = frameTimeNanos -> {
 				posted = false;
-				if (!isStarted || mView == null || !isFrameGenActive()) {
+				FrameInterpolator interpolator = frameInterpolator;
+				if (!isStarted || mView == null || interpolator == null
+						|| interpolator.getMode() == FrameInterpolator.MODE_OFF) {
 					return;
 				}
-				mView.requestRender();
-				if (frameInterpolator.hasPendingInterpolation(System.nanoTime())) {
+				final long now = System.nanoTime();
+				final boolean pending = interpolator.hasPendingInterpolation(now);
+				// the last frame of a pair is always presented, so the screen ends on the game frame
+				if (!pending || interpolator.shouldPresent(now)) {
+					mView.requestRender();
+				}
+				if (pending) {
 					schedule();
 				}
 			};
@@ -1028,6 +1067,12 @@ public abstract class Canvas extends Displayable {
 
 		public void requestRender() {
 			mView.requestRender();
+		}
+
+		void queueGlEvent(Runnable event) {
+			if (mView != null) {
+				mView.queueEvent(event);
+			}
 		}
 
 		public void setView(GLSurfaceView mView) {

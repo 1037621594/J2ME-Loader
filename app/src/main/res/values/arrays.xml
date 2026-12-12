@@ -53,8 +53,26 @@
     </string-array>
     <string-array name="pref_frame_gen_entries" tools:ignore="InconsistentArrays">
         <item>@string/pref_frame_gen_off</item>
-        <item>@string/pref_frame_gen_rife</item>
+        <item>@string/pref_frame_gen_gpu</item>
     </string-array>
+    <string-array name="pref_frame_gen_max_fps_entries" tools:ignore="InconsistentArrays">
+        <item>@string/pref_frame_gen_max_fps_auto</item>
+        <item>30</item>
+        <item>45</item>
+        <item>60</item>
+        <item>90</item>
+        <item>120</item>
+        <item>144</item>
+    </string-array>
+    <integer-array name="pref_frame_gen_max_fps_values">
+        <item>0</item>
+        <item>30</item>
+        <item>45</item>
+        <item>60</item>
+        <item>90</item>
+        <item>120</item>
+        <item>144</item>
+    </integer-array>
     <string-array name="pref_scale_type_entries" >
         <item>@string/pref_screen_scale_type_none</item>
         <item>@string/pref_screen_scale_type_fit</item>

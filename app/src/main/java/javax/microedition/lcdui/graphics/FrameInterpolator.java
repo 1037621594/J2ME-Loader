@@ -31,111 +31,68 @@ import javax.microedition.util.ContextHolder;
  * Generates intermediate frames between two consecutive game frames.
  * <p>
  * The game keeps producing frames at its own pace; this class keeps the last
- * two of them and, when asked for a frame to display, returns either one of
- * them or a frame interpolated by RIFE ({@link RifeNative}) at the position
- * matching the time elapsed since the newest game frame.
+ * two of them. When game frame N arrives, the pair (N-1, N) is played back
+ * over the following game frame interval: every presented frame shows the
+ * position {@code t = elapsed / interval} between the two, computed on the GPU
+ * by {@link GpuFrameGen}. That costs one game frame of latency.
  * <p>
  * Threading: {@link #onNewFrame(Bitmap)} is called from the game thread,
- * {@link #getFrame(long)} from the GL thread, and the interpolation itself
- * runs on a dedicated worker thread. Frames handed out to the renderer are
- * never written to again, so no locking is needed around the upload.
+ * {@link #render(long, int)} and the other GL methods from the GL thread.
  */
 public class FrameInterpolator {
 	private static final String TAG = FrameInterpolator.class.getName();
 
 	public static final int MODE_OFF = 0;
-	public static final int MODE_RIFE = 1;
+	public static final int MODE_GPU = 1;
 
 	/** Mean absolute pixel difference (0..255) above which a cut is assumed. */
 	private static final float SCENE_CUT_THRESHOLD = 24f;
 	/** Mean absolute pixel difference below which the picture is considered static. */
 	private static final float STATIC_THRESHOLD = 0.35f;
-	/** Positions closer than this to an endpoint are served by the endpoint itself. */
+	/** Positions closer than this to the current frame are served by the game frame itself. */
 	private static final float EDGE_EPSILON = 0.02f;
-	/** Maximum number of intermediate frames generated between two game frames. */
-	private static final int MAX_GENERATED = 3;
-	/** A generated frame is shown slightly before its exact position to absorb vsync jitter. */
-	private static final float STEP_SLACK = 0.1f;
-	/** Number of inferences after which a too slow model disables frame generation. */
-	private static final int SLOW_CHECK_SAMPLES = 8;
-	/**
-	 * Sum of per-channel differences below which an interpolated pixel is
-	 * snapped back to the closest real pixel, which keeps the hard edges of
-	 * pixel art from being smeared by the neural network.
-	 */
-	private static final int PIXEL_SNAP_THRESHOLD = 24;
 	private static final long MIN_INTERVAL_NANOS = 8_000_000L;
-	private static final long MAX_INTERVAL_NANOS = 100_000_000L;
+	private static final long MAX_INTERVAL_NANOS = 200_000_000L;
 	private static final long DEFAULT_DISPLAY_INTERVAL_NANOS = 16_666_667L;
 
+	/** Called when frame generation turns itself off because the GPU path cannot run. */
+	public interface UnavailableListener {
+		void onUnavailable(String reason);
+	}
+
 	private final Object frameLock = new Object();
-	private final Object jobLock = new Object();
-	private final Object resultLock = new Object();
 
 	private volatile int mode = MODE_OFF;
+	private volatile boolean pixelSnap = true;
+	private volatile int maxFps;
+	private volatile UnavailableListener unavailableListener;
+	private final long displayIntervalNanos;
 
 	// guarded by frameLock
-	private final List<Bitmap> pool = new ArrayList<>(4);
+	private final List<Bitmap> pool = new ArrayList<>(3);
 	private Bitmap prevBitmap;
 	private Bitmap currBitmap;
 	private int width;
 	private int height;
 	private boolean hasPair;
-	private boolean sceneCut;
-	private boolean staticFrame;
+	/** The newest pair is neither a scene cut nor a static picture. */
+	private boolean eligible;
 	private long currFrameNanos;
 	private volatile long intervalNanos = 33_000_000L;
+	private long pairId;
+	/** Pixels of the previous (diffA) and the newest (diffB) game frame. */
 	private int[] diffA;
 	private int[] diffB;
-	/** Bitmap most recently handed to the renderer; never reused for a new frame. */
-	private volatile Bitmap handedOut;
-	private volatile long pairId;
 
-	// pending job, guarded by jobLock; the work* buffers belong to the worker
-	private int[] pendPrev;
-	private int[] pendCurr;
-	private int pendWidth;
-	private int pendHeight;
-	private int pendCount;
-	private long pendPairId;
-	private boolean jobPending;
-	private int[] workPrev;
-	private int[] workCurr;
+	// GL thread only, guarded by frameLock
+	private GpuFrameGen gpu;
+	private long uploadedPairId = -1;
 
-	// generated frames of the current pair, guarded by resultLock
-	private final int[][] genFrames = new int[MAX_GENERATED][];
-	private final boolean[] genReady = new boolean[MAX_GENERATED];
-	private int genCount;
-	private long genPairId = -1;
-
-	// renderer thread only
-	private Bitmap displayBitmap;
-	private long shownPairId = -1;
-	private int shownStep = -1;
-
-	// worker thread only
-	private int[] workOut;
-	private int inferCount;
-	private long inferNanosAvg;
-
-	private final Thread worker;
-	private volatile boolean running = true;
-	private boolean modelRequested;
-	private volatile UnavailableListener unavailableListener;
-	private volatile boolean pixelSnap = true;
-	private final long displayIntervalNanos;
+	// main thread only
+	private long lastPresentNanos;
 
 	public FrameInterpolator() {
 		displayIntervalNanos = readDisplayIntervalNanos();
-		worker = new Thread(this::run, "FrameInterpolator");
-		worker.setDaemon(true);
-		worker.setPriority(Thread.NORM_PRIORITY - 1);
-		worker.start();
-	}
-
-	/** Called from the worker thread when frame generation turns itself off. */
-	public interface UnavailableListener {
-		void onUnavailable(String reason);
 	}
 
 	public void setUnavailableListener(UnavailableListener listener) {
@@ -143,19 +100,30 @@ public class FrameInterpolator {
 	}
 
 	public void setMode(int mode) {
-		this.mode = mode == MODE_RIFE ? MODE_RIFE : MODE_OFF;
+		this.mode = mode == MODE_GPU ? MODE_GPU : MODE_OFF;
 	}
 
 	public int getMode() {
 		return mode;
 	}
 
+	/**
+	 * Keeps the hard edges of pixel art: interpolated pixels are taken from one
+	 * of the two game frames instead of being blended.
+	 */
 	public void setPixelSnap(boolean pixelSnap) {
 		this.pixelSnap = pixelSnap;
 	}
 
 	public boolean isPixelSnap() {
 		return pixelSnap;
+	}
+
+	/**
+	 * @param maxFps highest frame rate to present, 0 for the display refresh rate
+	 */
+	public void setMaxFps(int maxFps) {
+		this.maxFps = Math.max(0, maxFps);
 	}
 
 	/**
@@ -178,22 +146,26 @@ public class FrameInterpolator {
 				reset(w, h);
 			}
 
+			final long now = System.nanoTime();
 			Bitmap target = obtainBuffer(w, h);
 			new android.graphics.Canvas(target).drawBitmap(source, 0, 0, null);
+
+			// the previous newest frame becomes the previous one, its pixels are reused
+			int[] swap = diffA;
+			diffA = diffB;
+			diffB = swap;
+			target.getPixels(diffB, 0, w, 0, 0, w, h);
 
 			prevBitmap = currBitmap;
 			currBitmap = target;
 
-			final long now = System.nanoTime();
 			if (prevBitmap != null) {
+				float diff = meanAbsDiff(diffA, diffB);
 				hasPair = true;
-				float diff = meanAbsDiff(prevBitmap, currBitmap, w, h);
-				sceneCut = diff > SCENE_CUT_THRESHOLD;
-				staticFrame = diff < STATIC_THRESHOLD;
+				eligible = diff <= SCENE_CUT_THRESHOLD && diff >= STATIC_THRESHOLD;
 			} else {
 				hasPair = false;
-				sceneCut = false;
-				staticFrame = false;
+				eligible = false;
 			}
 
 			if (currFrameNanos != 0) {
@@ -204,88 +176,58 @@ public class FrameInterpolator {
 			}
 			currFrameNanos = now;
 			pairId++;
-			scheduleGeneration(w, h);
 		}
 	}
 
 	/**
-	 * Queues the intermediate frames of the newest frame pair for generation.
-	 * Must be called with {@link #frameLock} held, right after the pair changed:
-	 * {@link #diffA} and {@link #diffB} then hold the pixels of both frames.
-	 */
-	private void scheduleGeneration(int w, int h) {
-		int count = 0;
-		if (hasPair && !sceneCut && !staticFrame && !noBenefit()) {
-			count = Math.max(1, Math.min(MAX_GENERATED,
-					Math.round((float) intervalNanos / displayIntervalNanos) - 1));
-		}
-		synchronized (resultLock) {
-			genPairId = pairId;
-			genCount = count;
-			java.util.Arrays.fill(genReady, false);
-		}
-		if (count == 0) {
-			return;
-		}
-		final int size = w * h;
-		synchronized (jobLock) {
-			if (pendPrev == null || pendPrev.length != size) {
-				pendPrev = new int[size];
-				pendCurr = new int[size];
-			}
-			System.arraycopy(diffA, 0, pendPrev, 0, size);
-			System.arraycopy(diffB, 0, pendCurr, 0, size);
-			pendWidth = w;
-			pendHeight = h;
-			pendCount = count;
-			pendPairId = pairId;
-			jobPending = true;
-			jobLock.notifyAll();
-		}
-	}
-
-	private static float stepOf(int index, int count) {
-		return (index + 1f) / (count + 1f);
-	}
-
-	/**
-	 * Returns the frame that should be displayed at the given moment.
+	 * Draws the frame for the given moment into {@code dstTexture}. GL thread.
 	 *
-	 * @param nowNanos current time, {@link System#nanoTime()}
-	 * @return the frame to display, or null when the renderer should use the
-	 * untouched game frame
+	 * @param nowNanos   current time, {@link System#nanoTime()}
+	 * @param dstTexture texture the renderer draws from, bound to GL_TEXTURE0
+	 * @return false when the renderer should upload the untouched game frame
 	 */
-	public Bitmap getFrame(long nowNanos) {
+	public boolean render(long nowNanos, int dstTexture) {
 		if (mode == MODE_OFF) {
-			return null;
+			return false;
 		}
+		final GpuFrameGen g;
+		final float t;
 		synchronized (frameLock) {
-			if (!hasPair || sceneCut || staticFrame || noBenefit()) {
-				return null;
+			if (!hasPair || !eligible || noBenefit() || prevBitmap == null || currBitmap == null) {
+				return false;
 			}
-
 			long elapsed = nowNanos - currFrameNanos;
-			if (elapsed < 0) {
-				elapsed = 0;
-			}
-			float t = intervalNanos > 0 ? (float) elapsed / intervalNanos : 1f;
+			t = elapsed <= 0 ? 0f : (float) elapsed / intervalNanos;
 			if (t >= 1f - EDGE_EPSILON) {
-				return null;
+				return false;
 			}
 
-			// a generated frame replaces the previous frame once its position is
-			// reached; until it is ready the previous frame stays on screen, so
-			// the picture never steps back in time
-			Bitmap frame = t <= EDGE_EPSILON ? prevBitmap : copyGenerated(t);
-			if (frame == null) {
-				frame = prevBitmap;
+			if (gpu == null) {
+				gpu = new GpuFrameGen();
 			}
-			if (frame == null) {
-				return null;
+			if (!gpu.isReady() && !gpu.init()) {
+				return fail();
 			}
-			handedOut = frame;
-			return frame;
+			if (uploadedPairId != pairId) {
+				if (!gpu.setFrames(prevBitmap, currBitmap, uploadedPairId == pairId - 1)) {
+					return fail();
+				}
+				uploadedPairId = pairId;
+			}
+			g = gpu;
 		}
+		return g.draw(t, pixelSnap, dstTexture);
+	}
+
+	private boolean fail() {
+		final String reason = gpu.getError();
+		Log.w(TAG, "GPU frame generation is not available: " + reason);
+		mode = MODE_OFF;
+		UnavailableListener listener = unavailableListener;
+		if (listener != null) {
+			listener.onUnavailable(reason);
+		}
+		return false;
 	}
 
 	/**
@@ -297,25 +239,55 @@ public class FrameInterpolator {
 			return false;
 		}
 		synchronized (frameLock) {
-			if (!hasPair || sceneCut || staticFrame || noBenefit()) {
+			if (!hasPair || !eligible || noBenefit()) {
 				return false;
 			}
-			long elapsed = nowNanos - currFrameNanos;
-			return intervalNanos > 0 && elapsed >= 0 && elapsed < intervalNanos;
+			return nowNanos - currFrameNanos < intervalNanos;
 		}
 	}
 
-	public void release() {
-		running = false;
-		synchronized (jobLock) {
-			jobLock.notifyAll();
+	/**
+	 * Throttles the presented frame rate to the configured maximum. Called once
+	 * per vsync from the main thread.
+	 *
+	 * @return true if a frame should be presented for this vsync
+	 */
+	public boolean shouldPresent(long nowNanos) {
+		if (nowNanos - lastPresentNanos >= presentIntervalNanos() - displayIntervalNanos / 2) {
+			lastPresentNanos = nowNanos;
+			return true;
 		}
-		worker.interrupt();
+		return false;
+	}
+
+	/** GL thread: the GL context was (re)created, all GL objects are gone. */
+	public void onSurfaceCreated() {
+		synchronized (frameLock) {
+			if (gpu != null) {
+				gpu.invalidate();
+			}
+			uploadedPairId = -1;
+		}
+	}
+
+	/** GL thread: frees the GL objects. */
+	public void releaseGl() {
+		synchronized (frameLock) {
+			if (gpu != null) {
+				gpu.release();
+				gpu = null;
+			}
+			uploadedPairId = -1;
+		}
+	}
+
+	/** Drops the buffered frames, the GL objects are freed by {@link #releaseGl()}. */
+	public void release() {
+		mode = MODE_OFF;
 		synchronized (frameLock) {
 			pool.clear();
 			prevBitmap = null;
 			currBitmap = null;
-			handedOut = null;
 			hasPair = false;
 			width = 0;
 			height = 0;
@@ -326,22 +298,20 @@ public class FrameInterpolator {
 		pool.clear();
 		prevBitmap = null;
 		currBitmap = null;
-		handedOut = null;
 		hasPair = false;
-		sceneCut = false;
-		staticFrame = false;
+		eligible = false;
 		currFrameNanos = 0;
 		width = w;
 		height = h;
 		diffA = new int[w * h];
 		diffB = new int[w * h];
+		uploadedPairId = -1;
 	}
 
 	private Bitmap obtainBuffer(int w, int h) {
 		for (int i = 0; i < pool.size(); i++) {
 			Bitmap b = pool.get(i);
-			if (b != prevBitmap && b != currBitmap && b != handedOut
-					&& b.getWidth() == w && b.getHeight() == h) {
+			if (b != prevBitmap && b != currBitmap && b.getWidth() == w && b.getHeight() == h) {
 				return b;
 			}
 		}
@@ -350,20 +320,13 @@ public class FrameInterpolator {
 		return created;
 	}
 
-	private float meanAbsDiff(Bitmap a, Bitmap b, int w, int h) {
-		if (diffA == null || diffA.length != w * h) {
-			diffA = new int[w * h];
-			diffB = new int[w * h];
-		}
-		a.getPixels(diffA, 0, w, 0, 0, w, h);
-		b.getPixels(diffB, 0, w, 0, 0, w, h);
-
+	private static float meanAbsDiff(int[] a, int[] b) {
 		long sum = 0;
 		int count = 0;
 		// every 4th pixel is enough to tell a cut from ordinary motion
-		for (int i = 0; i < diffA.length; i += 4) {
-			int p = diffA[i];
-			int q = diffB[i];
+		for (int i = 0; i < a.length; i += 4) {
+			int p = a[i];
+			int q = b[i];
 			int dr = ((p >> 16) & 0xff) - ((q >> 16) & 0xff);
 			int dg = ((p >> 8) & 0xff) - ((q >> 8) & 0xff);
 			int db = (p & 0xff) - (q & 0xff);
@@ -373,146 +336,22 @@ public class FrameInterpolator {
 		return count == 0 ? 0f : (float) sum / count;
 	}
 
-	/**
-	 * Copies the newest generated frame of the current pair whose position has
-	 * been reached into the display bitmap. Validating and copying happen under
-	 * the same lock the worker publishes under, so a buffer is never rewritten
-	 * while it is being copied. The bitmap is only re-filled when the selected
-	 * frame changed.
-	 *
-	 * @return the bitmap to display, or null if no generated frame is ready yet
-	 */
-	private Bitmap copyGenerated(float t) {
-		synchronized (resultLock) {
-			if (genPairId != pairId) {
-				return null;
-			}
-			int best = -1;
-			for (int i = 0; i < genCount; i++) {
-				if (genReady[i] && stepOf(i, genCount) <= t + STEP_SLACK * stepOf(0, genCount)) {
-					best = i;
-				}
-			}
-			if (best < 0) {
-				return null;
-			}
-			if (displayBitmap == null
-					|| displayBitmap.getWidth() != width || displayBitmap.getHeight() != height) {
-				displayBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-				shownPairId = -1;
-			}
-			if (shownPairId != genPairId || shownStep != best) {
-				displayBitmap.setPixels(genFrames[best], 0, width, 0, 0, width, height);
-				shownPairId = genPairId;
-				shownStep = best;
-			}
-			return displayBitmap;
+	/** Time between two presented frames: the display refresh, or the configured maximum if slower. */
+	private long presentIntervalNanos() {
+		final int fps = maxFps;
+		if (fps <= 0) {
+			return displayIntervalNanos;
 		}
-	}
-
-	private void run() {
-		while (running) {
-			long id;
-			int w;
-			int h;
-			int count;
-			synchronized (jobLock) {
-				while (!jobPending && running) {
-					try {
-						jobLock.wait();
-					} catch (InterruptedException e) {
-						return;
-					}
-				}
-				if (!running) {
-					return;
-				}
-				jobPending = false;
-				id = pendPairId;
-				w = pendWidth;
-				h = pendHeight;
-				count = pendCount;
-				int[] p = pendPrev;
-				int[] c = pendCurr;
-				pendPrev = workPrev;
-				pendCurr = workCurr;
-				workPrev = p;
-				workCurr = c;
-			}
-
-			if (!modelRequested) {
-				modelRequested = true;
-				long start = System.nanoTime();
-				if (!RifeNative.init()) {
-					Log.w(TAG, "RIFE is not available, frame generation disabled");
-					mode = MODE_OFF;
-					UnavailableListener listener = unavailableListener;
-					if (listener != null) {
-						listener.onUnavailable(RifeNative.getLastError());
-					}
-					continue;
-				}
-				Log.i(TAG, "RIFE model loaded in " + (System.nanoTime() - start) / 1_000_000L + " ms");
-			}
-
-			final int size = w * h;
-			if (workOut == null || workOut.length != size) {
-				workOut = new int[size];
-			}
-
-			for (int i = 0; i < count && running; i++) {
-				if (id != pairId) {
-					// a newer frame pair arrived, this one is no longer worth finishing
-					break;
-				}
-				final long start = System.nanoTime();
-				boolean ok = RifeNative.interpolate(workPrev, workCurr, w, h, stepOf(i, count), workOut);
-				if (!ok) {
-					Log.w(TAG, "interpolation returned no frame");
-					break;
-				}
-				reportInferenceTime(System.nanoTime() - start, count);
-				if (pixelSnap) {
-					snapToRealPixels(workPrev, workCurr, workOut);
-				}
-				synchronized (resultLock) {
-					if (genPairId != id) {
-						break;
-					}
-					if (genFrames[i] == null || genFrames[i].length != size) {
-						genFrames[i] = new int[size];
-					}
-					System.arraycopy(workOut, 0, genFrames[i], 0, size);
-					genReady[i] = true;
-				}
-			}
-		}
+		return Math.max(displayIntervalNanos, 1_000_000_000L / fps);
 	}
 
 	/**
-	 * Logs how long one inference takes against the time available for it, which
-	 * is what decides whether frame generation can work on this device at all.
-	 */
-	private void reportInferenceTime(long nanos, int count) {
-		inferNanosAvg = inferCount == 0 ? nanos : (inferNanosAvg * 7 + nanos) / 8;
-		inferCount++;
-		if (inferCount % SLOW_CHECK_SAMPLES == 0) {
-			Log.i(TAG, "inference " + inferNanosAvg / 1_000_000L + " ms/frame, "
-					+ count + " frame(s) per pair, game frame interval "
-					+ intervalNanos / 1_000_000L + " ms");
-			if (inferNanosAvg * count > intervalNanos) {
-				Log.w(TAG, "inference is slower than the game frame interval, "
-						+ "generated frames will mostly arrive too late");
-			}
-		}
-	}
-
-	/**
-	 * @return true if the game already produces frames at least as fast as the
-	 * display refreshes, so interpolating would only add latency
+	 * @return true if the game already produces frames about as fast as they
+	 * can be presented, so interpolating would only add latency
 	 */
 	private boolean noBenefit() {
-		return intervalNanos <= displayIntervalNanos + displayIntervalNanos / 10;
+		final long present = presentIntervalNanos();
+		return intervalNanos <= present + present / 10;
 	}
 
 	private static long readDisplayIntervalNanos() {
@@ -529,32 +368,5 @@ public class FrameInterpolator {
 		} catch (Throwable ignored) {
 		}
 		return DEFAULT_DISPLAY_INTERVAL_NANOS;
-	}
-
-	/**
-	 * Snaps every interpolated pixel back to the closest of the two real pixels
-	 * it was generated from, unless it differs from both of them noticeably.
-	 * This keeps the hard edges of pixel art intact.
-	 */
-	private static void snapToRealPixels(int[] prev, int[] curr, int[] out) {
-		for (int i = 0; i < out.length; i++) {
-			int o = out[i];
-			int p = prev[i];
-			int c = curr[i];
-			int dp = channelDiff(o, p);
-			int dc = channelDiff(o, c);
-			if (dp <= PIXEL_SNAP_THRESHOLD && dp <= dc) {
-				out[i] = p;
-			} else if (dc <= PIXEL_SNAP_THRESHOLD) {
-				out[i] = c;
-			}
-		}
-	}
-
-	private static int channelDiff(int a, int b) {
-		int dr = ((a >> 16) & 0xff) - ((b >> 16) & 0xff);
-		int dg = ((a >> 8) & 0xff) - ((b >> 8) & 0xff);
-		int db = (a & 0xff) - (b & 0xff);
-		return Math.abs(dr) + Math.abs(dg) + Math.abs(db);
 	}
 }

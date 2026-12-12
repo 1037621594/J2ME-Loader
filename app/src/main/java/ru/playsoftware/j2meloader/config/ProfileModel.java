@@ -80,13 +80,17 @@ public class ProfileModel {
 	@SerializedName("Shader")
 	public ShaderInfo shader;
 
-	/** 0 - off, 1 - RIFE interpolation (OpenGL ES graphics mode only) */
+	/** 0 - off, 1 - GPU motion compensated interpolation (OpenGL ES graphics mode only) */
 	@SerializedName("FrameGenMode")
 	public int frameGenMode;
 
 	/** Snap interpolated pixels back to real ones to keep pixel art edges */
 	@SerializedName("FrameGenPixelSnap")
 	public boolean frameGenPixelSnap;
+
+	/** Highest frame rate to present with frame generation, 0 - display refresh rate */
+	@SerializedName("FrameGenMaxFps")
+	public int frameGenMaxFps;
 
 	@SerializedName("ParallelRedrawScreen")
 	public boolean parallelRedrawScreen;
