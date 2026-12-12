@@ -60,21 +60,55 @@ for abi_dir in "$root"/*/; do
 	echo "installed $abi"
 done
 
+# A valid ncnn .param starts with the magic number 7767517 and the .bin is several MB.
+model_ok() {
+	local param="$1" bin="$2"
+	[ -s "$param" ] && [ -s "$bin" ] &&
+		[ "$(head -c 7 "$param")" = "7767517" ] &&
+		[ "$(wc -c <"$bin")" -gt 1000000 ]
+}
+
+install_model_from_repo() {
+	local base="https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/master/models/rife-v4.6"
+	echo "downloading $base/flownet.{param,bin}"
+	curl -fsSL "$base/flownet.param" -o "$WORK/flownet.param" &&
+		curl -fsSL "$base/flownet.bin" -o "$WORK/flownet.bin" &&
+		model_ok "$WORK/flownet.param" "$WORK/flownet.bin"
+}
+
+install_model_from_release() {
+	local url
+	url="$(asset_url nihui/rife-ncnn-vulkan '-ubuntu.zip')" || return 1
+	echo "downloading $url"
+	curl -fsSL "${AUTH[@]}" "$url" -o "$WORK/rife.zip" &&
+		unzip -q "$WORK/rife.zip" -d "$WORK/rife" || return 1
+	local param bin
+	param="$(find "$WORK/rife" -path '*models/rife-v4.6/flownet.param' | head -n 1 || true)"
+	bin="$(find "$WORK/rife" -path '*models/rife-v4.6/flownet.bin' | head -n 1 || true)"
+	if [ -z "$param" ] || [ -z "$bin" ]; then
+		echo "rife-v4.6 not found in the release archive, models present:" >&2
+		find "$WORK/rife" -maxdepth 3 -type d -path '*models/*' >&2 || true
+		return 1
+	fi
+	cp "$param" "$WORK/flownet.param"
+	cp "$bin" "$WORK/flownet.bin"
+	model_ok "$WORK/flownet.param" "$WORK/flownet.bin"
+}
+
 echo "== RIFE model =="
-url="$(asset_url nihui/rife-ncnn-vulkan '-ubuntu.zip')"
-echo "downloading $url"
-curl -fsSL "${AUTH[@]}" "$url" -o "$WORK/rife.zip"
-unzip -q "$WORK/rife.zip" -d "$WORK/rife"
-param="$(find "$WORK/rife" -path '*models/rife-v4.6/flownet.param' | head -n 1 || true)"
-bin="$(find "$WORK/rife" -path '*models/rife-v4.6/flownet.bin' | head -n 1 || true)"
-if [ -z "$param" ] || [ -z "$bin" ]; then
-	echo "rife-v4.6 model not found in the release archive" >&2
+if model_ok "$RIFE_DEST/flownet.param" "$RIFE_DEST/flownet.bin"; then
+	echo "RIFE v4.6 model already present, skipping download:"
+	ls -l "$RIFE_DEST"
+elif install_model_from_repo || install_model_from_release; then
+	mkdir -p "$RIFE_DEST"
+	cp "$WORK/flownet.param" "$RIFE_DEST/flownet.param"
+	cp "$WORK/flownet.bin" "$RIFE_DEST/flownet.bin"
+	echo "installed RIFE v4.6 model:"
+	ls -l "$RIFE_DEST"
+else
+	echo "failed to obtain the RIFE v4.6 model from the repository and from the release" >&2
 	exit 1
 fi
-mkdir -p "$RIFE_DEST"
-cp "$param" "$RIFE_DEST/flownet.param"
-cp "$bin" "$RIFE_DEST/flownet.bin"
-echo "installed RIFE v4.6 model"
 
 echo "== diagnostics =="
 echo "ncnn asset: $NCNN_ASSET"
