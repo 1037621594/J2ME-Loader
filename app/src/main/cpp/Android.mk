@@ -70,7 +70,8 @@ LOCAL_SRC_FILES := \
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/rife $(NCNN_ROOT)/$(TARGET_ARCH_ABI)/include/ncnn
 LOCAL_CXXFLAGS   := -O3 -std=c++14 -fopenmp
 LOCAL_LDFLAGS    := -fopenmp
-LOCAL_LDLIBS     := -llog
+# -landroid: the prebuilt ncnn references AAsset* (model loading from assets)
+LOCAL_LDLIBS     := -llog -landroid
 LOCAL_STATIC_LIBRARIES := ncnn
 
 # Don't strip debug builds

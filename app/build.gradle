@@ -122,6 +122,9 @@ android {
     externalNativeBuild {
         ndkBuild {
             path 'src/main/cpp/Android.mk'
+            // ndk-build defaults to APP_STL=none, but the RIFE module (and the
+            // prebuilt ncnn it links) needs the C++ runtime.
+            arguments 'APP_STL=c++_static'
         }
     }
 
