@@ -126,84 +126,45 @@ final class GpuFrameGen {
 			+ "}\n";
 
 	private static final String FRAGMENT_WARP = HEADER
-			+ "uniform sampler2D uField;
-"
-			+ "uniform vec2 uFieldSize;
-"
-			+ "uniform float uT;
-"
-			+ "uniform float uSnap;
-"
-			+ "vec2 mvAtBlock(vec2 b) {
-"
-			+ "    b = clamp(b, vec2(0.0), uFieldSize - 1.0);
-"
-			+ "    vec4 f = texture2D(uField, (b + 0.5) / uFieldSize);
-"
-			+ "    return floor(f.rg * 255.0 + 0.5) - 127.0;
-"
-			+ "}
-"
-			+ "vec2 fromPrev(vec2 p, vec2 mv) {
-"
-			+ "    return floor(p - uT * mv + 0.5);
-"
-			+ "}
-"
-			+ "vec2 fromCurr(vec2 p, vec2 mv) {
-"
-			+ "    return floor(p + (1.0 - uT) * mv + 0.5);
-"
-			+ "}
-"
-			+ "float err(vec2 p, vec2 mv) {
-"
-			+ "    return dot(abs(fetch(uPrev, fromPrev(p, mv)) - fetch(uCurr, fromCurr(p, mv))), vec3(1.0));
-"
-			+ "}
-"
-			+ "void main() {
-"
-			+ "    vec2 p = floor(gl_FragCoord.xy);
-"
-			+ "    vec2 b0 = floor(p / uBlock);
-"
-			+ "    vec2 mv = vec2(0.0);
-"
-			+ "    float best = err(p, mv);
-"
-			+ "    for (int j = 0; j < 5; j++) {
-"
-			+ "        for (int i = 0; i < 5; i++) {
-"
-			+ "            vec2 c = mvAtBlock(b0 + vec2(float(i) - 2.0, float(j) - 2.0));
-"
-			+ "            float e = err(p, c);
-"
-			+ "            if (e + 0.05 < best) {
-"
-			+ "                best = e;
-"
-			+ "                mv = c;
-"
-			+ "            }
-"
-			+ "        }
-"
-			+ "    }
-"
-			+ "    vec3 a = fetch(uPrev, fromPrev(p, mv));
-"
-			+ "    vec3 b = fetch(uCurr, fromCurr(p, mv));
-"
-			+ "    vec3 moved = uSnap > 0.5 ? (uT < 0.5 ? a : b) : mix(a, b, uT);
-"
-			+ "    vec3 fallback = uT < 0.5 ? fetch(uPrev, p) : fetch(uCurr, p);
-"
-			+ "    gl_FragColor = vec4(best > 0.12 ? fallback : moved, 1.0);
-"
-			+ "}
-";
+			+ "uniform sampler2D uField;\n"
+			+ "uniform vec2 uFieldSize;\n"
+			+ "uniform float uT;\n"
+			+ "uniform float uSnap;\n"
+			+ "vec2 mvAtBlock(vec2 b) {\n"
+			+ "    b = clamp(b, vec2(0.0), uFieldSize - 1.0);\n"
+			+ "    vec4 f = texture2D(uField, (b + 0.5) / uFieldSize);\n"
+			+ "    return floor(f.rg * 255.0 + 0.5) - 127.0;\n"
+			+ "}\n"
+			+ "vec2 fromPrev(vec2 p, vec2 mv) {\n"
+			+ "    return floor(p - uT * mv + 0.5);\n"
+			+ "}\n"
+			+ "vec2 fromCurr(vec2 p, vec2 mv) {\n"
+			+ "    return floor(p + (1.0 - uT) * mv + 0.5);\n"
+			+ "}\n"
+			+ "float err(vec2 p, vec2 mv) {\n"
+			+ "    return dot(abs(fetch(uPrev, fromPrev(p, mv)) - fetch(uCurr, fromCurr(p, mv))), vec3(1.0));\n"
+			+ "}\n"
+			+ "void main() {\n"
+			+ "    vec2 p = floor(gl_FragCoord.xy);\n"
+			+ "    vec2 b0 = floor(p / uBlock);\n"
+			+ "    vec2 mv = vec2(0.0);\n"
+			+ "    float best = err(p, mv);\n"
+			+ "    for (int j = 0; j < 5; j++) {\n"
+			+ "        for (int i = 0; i < 5; i++) {\n"
+			+ "            vec2 c = mvAtBlock(b0 + vec2(float(i) - 2.0, float(j) - 2.0));\n"
+			+ "            float e = err(p, c);\n"
+			+ "            if (e + 0.05 < best) {\n"
+			+ "                best = e;\n"
+			+ "                mv = c;\n"
+			+ "            }\n"
+			+ "        }\n"
+			+ "    }\n"
+			+ "    vec3 a = fetch(uPrev, fromPrev(p, mv));\n"
+			+ "    vec3 b = fetch(uCurr, fromCurr(p, mv));\n"
+			+ "    vec3 moved = uSnap > 0.5 ? (uT < 0.5 ? a : b) : mix(a, b, uT);\n"
+			+ "    vec3 fallback = uT < 0.5 ? fetch(uPrev, p) : fetch(uCurr, p);\n"
+			+ "    gl_FragColor = vec4(best > 0.12 ? fallback : moved, 1.0);\n"
+			+ "}\n";
 
 	private final FloatBuffer quad = ByteBuffer.allocateDirect(8 * 4)
 			.order(ByteOrder.nativeOrder()).asFloatBuffer();
