@@ -1,5 +1,10 @@
 LOCAL_PATH := $(call my-dir)
 
+# ndk-build defaults to APP_STL=none, but the RIFE module links a prebuilt ncnn
+# that needs the C++ runtime. Gradle passes APP_STL=c++_static on the command
+# line as well; this is a fallback in case that argument is not applied.
+APP_STL := c++_static
+
 include $(CLEAR_VARS)
 
 LOCAL_CFLAGS    := -O3 -DM3G_TARGET_ANDROID -DM3G_GL_ES_1_1 #-DM3G_DEBUG

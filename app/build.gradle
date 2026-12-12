@@ -124,7 +124,13 @@ android {
             path 'src/main/cpp/Android.mk'
             // ndk-build defaults to APP_STL=none, but the RIFE module (and the
             // prebuilt ncnn it links) needs the C++ runtime.
-            arguments 'APP_STL=c++_static'
+            // The internal DSL exposes this as a property, not as a method.
+            def stlArg = 'APP_STL=c++_static'
+            try {
+                arguments = [stlArg]
+            } catch (Exception ignored) {
+                arguments.add(stlArg)
+            }
         }
     }
 
