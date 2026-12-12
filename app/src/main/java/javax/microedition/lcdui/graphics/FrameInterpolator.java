@@ -50,10 +50,14 @@ public class FrameInterpolator {
 	private static final float SCENE_CUT_THRESHOLD = 24f;
 	/** Mean absolute pixel difference below which the picture is considered static. */
 	private static final float STATIC_THRESHOLD = 0.35f;
-	/** How far the cached interpolated frame may be from the requested position. */
-	private static final float RESULT_TOLERANCE = 0.08f;
 	/** Positions closer than this to an endpoint are served by the endpoint itself. */
 	private static final float EDGE_EPSILON = 0.02f;
+	/** Maximum number of intermediate frames generated between two game frames. */
+	private static final int MAX_GENERATED = 3;
+	/** A generated frame is shown slightly before its exact position to absorb vsync jitter. */
+	private static final float STEP_SLACK = 0.1f;
+	/** Number of inferences after which a too slow model disables frame generation. */
+	private static final int SLOW_CHECK_SAMPLES = 8;
 	/**
 	 * Sum of per-channel differences below which an interpolated pixel is
 	 * snapped back to the closest real pixel, which keeps the hard edges of
@@ -80,30 +84,39 @@ public class FrameInterpolator {
 	private boolean sceneCut;
 	private boolean staticFrame;
 	private long currFrameNanos;
-	private long intervalNanos = 33_000_000L;
+	private volatile long intervalNanos = 33_000_000L;
 	private int[] diffA;
 	private int[] diffB;
 	/** Bitmap most recently handed to the renderer; never reused for a new frame. */
 	private volatile Bitmap handedOut;
 	private volatile long pairId;
 
-	// worker job, written by the renderer thread, read by the worker
-	private int[] jobPrev;
-	private int[] jobCurr;
-	private int jobWidth;
-	private int jobHeight;
-	private float jobTimestep;
-	private long jobPairId;
+	// pending job, guarded by jobLock; the work* buffers belong to the worker
+	private int[] pendPrev;
+	private int[] pendCurr;
+	private int pendWidth;
+	private int pendHeight;
+	private int pendCount;
+	private long pendPairId;
 	private boolean jobPending;
-	private volatile boolean busy;
+	private int[] workPrev;
+	private int[] workCurr;
 
-	// published result, guarded by resultLock
-	private int[] outA;
-	private int[] outB;
-	private Result result;
+	// generated frames of the current pair, guarded by resultLock
+	private final int[][] genFrames = new int[MAX_GENERATED][];
+	private final boolean[] genReady = new boolean[MAX_GENERATED];
+	private int genCount;
+	private long genPairId = -1;
 
 	// renderer thread only
 	private Bitmap displayBitmap;
+	private long shownPairId = -1;
+	private int shownStep = -1;
+
+	// worker thread only
+	private int[] workOut;
+	private int inferCount;
+	private long inferNanosAvg;
 
 	private final Thread worker;
 	private volatile boolean running = true;
@@ -181,7 +194,48 @@ public class FrameInterpolator {
 			}
 			currFrameNanos = now;
 			pairId++;
+			scheduleGeneration(w, h);
 		}
+	}
+
+	/**
+	 * Queues the intermediate frames of the newest frame pair for generation.
+	 * Must be called with {@link #frameLock} held, right after the pair changed:
+	 * {@link #diffA} and {@link #diffB} then hold the pixels of both frames.
+	 */
+	private void scheduleGeneration(int w, int h) {
+		int count = 0;
+		if (hasPair && !sceneCut && !staticFrame && !noBenefit()) {
+			count = Math.max(1, Math.min(MAX_GENERATED,
+					Math.round((float) intervalNanos / displayIntervalNanos) - 1));
+		}
+		synchronized (resultLock) {
+			genPairId = pairId;
+			genCount = count;
+			java.util.Arrays.fill(genReady, false);
+		}
+		if (count == 0) {
+			return;
+		}
+		final int size = w * h;
+		synchronized (jobLock) {
+			if (pendPrev == null || pendPrev.length != size) {
+				pendPrev = new int[size];
+				pendCurr = new int[size];
+			}
+			System.arraycopy(diffA, 0, pendPrev, 0, size);
+			System.arraycopy(diffB, 0, pendCurr, 0, size);
+			pendWidth = w;
+			pendHeight = h;
+			pendCount = count;
+			pendPairId = pairId;
+			jobPending = true;
+			jobLock.notifyAll();
+		}
+	}
+
+	private static float stepOf(int index, int count) {
+		return (index + 1f) / (count + 1f);
 	}
 
 	/**
@@ -209,19 +263,13 @@ public class FrameInterpolator {
 				return null;
 			}
 
-			Bitmap frame;
-			if (t <= EDGE_EPSILON) {
+			// a generated frame replaces the previous frame once its position is
+			// reached; until it is ready the previous frame stays on screen, so
+			// the picture never steps back in time
+			Bitmap frame = t <= EDGE_EPSILON ? prevBitmap : copyGenerated(t);
+			if (frame == null) {
 				frame = prevBitmap;
-			} else {
-				Bitmap interpolated = copyResult(t);
-				if (interpolated != null) {
-					frame = interpolated;
-				} else {
-					submitJob(t);
-					frame = t < 0.5f ? prevBitmap : currBitmap;
-				}
 			}
-
 			if (frame == null) {
 				return null;
 			}
@@ -315,69 +363,49 @@ public class FrameInterpolator {
 		return count == 0 ? 0f : (float) sum / count;
 	}
 
-	private void submitJob(float t) {
-		if (busy) {
-			return;
-		}
-		final int w = width;
-		final int h = height;
-		final int size = w * h;
-		if (jobPrev == null || jobPrev.length != size) {
-			jobPrev = new int[size];
-			jobCurr = new int[size];
-		}
-		if (outA == null || outA.length != size) {
-			synchronized (resultLock) {
-				outA = new int[size];
-				outB = new int[size];
-				result = null;
-			}
-		}
-		prevBitmap.getPixels(jobPrev, 0, w, 0, 0, w, h);
-		currBitmap.getPixels(jobCurr, 0, w, 0, 0, w, h);
-
-		synchronized (jobLock) {
-			jobWidth = w;
-			jobHeight = h;
-			jobTimestep = t;
-			jobPairId = pairId;
-			jobPending = true;
-			busy = true;
-			jobLock.notifyAll();
-		}
-	}
-
 	/**
-	 * Copies the published interpolation result into the display bitmap, if it
-	 * belongs to the current frame pair and is close enough to the requested
-	 * position. Reading, validating and copying happen under the same lock, so
-	 * the worker can never recycle the buffer while it is being copied.
+	 * Copies the newest generated frame of the current pair whose position has
+	 * been reached into the display bitmap. Validating and copying happen under
+	 * the same lock the worker publishes under, so a buffer is never rewritten
+	 * while it is being copied. The bitmap is only re-filled when the selected
+	 * frame changed.
 	 *
-	 * @return the bitmap to display, or null if there is no usable result
+	 * @return the bitmap to display, or null if no generated frame is ready yet
 	 */
-	private Bitmap copyResult(float t) {
+	private Bitmap copyGenerated(float t) {
 		synchronized (resultLock) {
-			Result r = result;
-			if (r == null || r.pairId != pairId || Math.abs(r.t - t) > RESULT_TOLERANCE) {
+			if (genPairId != pairId) {
+				return null;
+			}
+			int best = -1;
+			for (int i = 0; i < genCount; i++) {
+				if (genReady[i] && stepOf(i, genCount) <= t + STEP_SLACK * stepOf(0, genCount)) {
+					best = i;
+				}
+			}
+			if (best < 0) {
 				return null;
 			}
 			if (displayBitmap == null
 					|| displayBitmap.getWidth() != width || displayBitmap.getHeight() != height) {
 				displayBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+				shownPairId = -1;
 			}
-			displayBitmap.setPixels(r.pixels, 0, width, 0, 0, width, height);
+			if (shownPairId != genPairId || shownStep != best) {
+				displayBitmap.setPixels(genFrames[best], 0, width, 0, 0, width, height);
+				shownPairId = genPairId;
+				shownStep = best;
+			}
 			return displayBitmap;
 		}
 	}
 
 	private void run() {
 		while (running) {
-			float t;
 			long id;
 			int w;
 			int h;
-			int[] prev;
-			int[] curr;
+			int count;
 			synchronized (jobLock) {
 				while (!jobPending && running) {
 					try {
@@ -390,39 +418,78 @@ public class FrameInterpolator {
 					return;
 				}
 				jobPending = false;
-				t = jobTimestep;
-				id = jobPairId;
-				w = jobWidth;
-				h = jobHeight;
-				prev = jobPrev;
-				curr = jobCurr;
-			}
-
-			int[] out;
-			synchronized (resultLock) {
-				out = (result != null && result.pixels == outA) ? outB : outA;
+				id = pendPairId;
+				w = pendWidth;
+				h = pendHeight;
+				count = pendCount;
+				int[] p = pendPrev;
+				int[] c = pendCurr;
+				pendPrev = workPrev;
+				pendCurr = workCurr;
+				workPrev = p;
+				workCurr = c;
 			}
 
 			if (!modelRequested) {
 				modelRequested = true;
+				long start = System.nanoTime();
 				if (!RifeNative.init()) {
 					Log.w(TAG, "RIFE is not available, frame generation disabled");
 					mode = MODE_OFF;
-					busy = false;
 					continue;
 				}
+				Log.i(TAG, "RIFE model loaded in " + (System.nanoTime() - start) / 1_000_000L + " ms");
 			}
 
-			boolean ok = RifeNative.interpolate(prev, curr, w, h, t, out);
-			if (ok) {
+			final int size = w * h;
+			if (workOut == null || workOut.length != size) {
+				workOut = new int[size];
+			}
+
+			for (int i = 0; i < count && running; i++) {
+				if (id != pairId) {
+					// a newer frame pair arrived, this one is no longer worth finishing
+					break;
+				}
+				final long start = System.nanoTime();
+				boolean ok = RifeNative.interpolate(workPrev, workCurr, w, h, stepOf(i, count), workOut);
+				if (!ok) {
+					Log.w(TAG, "interpolation returned no frame");
+					break;
+				}
+				reportInferenceTime(System.nanoTime() - start, count);
 				if (pixelSnap) {
-					snapToRealPixels(prev, curr, out);
+					snapToRealPixels(workPrev, workCurr, workOut);
 				}
 				synchronized (resultLock) {
-					result = new Result(out, t, id);
+					if (genPairId != id) {
+						break;
+					}
+					if (genFrames[i] == null || genFrames[i].length != size) {
+						genFrames[i] = new int[size];
+					}
+					System.arraycopy(workOut, 0, genFrames[i], 0, size);
+					genReady[i] = true;
 				}
 			}
-			busy = false;
+		}
+	}
+
+	/**
+	 * Logs how long one inference takes against the time available for it, which
+	 * is what decides whether frame generation can work on this device at all.
+	 */
+	private void reportInferenceTime(long nanos, int count) {
+		inferNanosAvg = inferCount == 0 ? nanos : (inferNanosAvg * 7 + nanos) / 8;
+		inferCount++;
+		if (inferCount % SLOW_CHECK_SAMPLES == 0) {
+			Log.i(TAG, "inference " + inferNanosAvg / 1_000_000L + " ms/frame, "
+					+ count + " frame(s) per pair, game frame interval "
+					+ intervalNanos / 1_000_000L + " ms");
+			if (inferNanosAvg * count > intervalNanos) {
+				Log.w(TAG, "inference is slower than the game frame interval, "
+						+ "generated frames will mostly arrive too late");
+			}
 		}
 	}
 
@@ -475,17 +542,5 @@ public class FrameInterpolator {
 		int dg = ((a >> 8) & 0xff) - ((b >> 8) & 0xff);
 		int db = (a & 0xff) - (b & 0xff);
 		return Math.abs(dr) + Math.abs(dg) + Math.abs(db);
-	}
-
-	private static final class Result {
-		final int[] pixels;
-		final float t;
-		final long pairId;
-
-		Result(int[] pixels, float t, long pairId) {
-			this.pixels = pixels;
-			this.t = t;
-			this.pairId = pairId;
-		}
 	}
 }
