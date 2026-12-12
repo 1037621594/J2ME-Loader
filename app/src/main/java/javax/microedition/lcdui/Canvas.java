@@ -37,6 +37,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -65,6 +66,7 @@ import javax.microedition.lcdui.event.Event;
 import javax.microedition.lcdui.event.EventFilter;
 import javax.microedition.lcdui.graphics.CanvasView;
 import javax.microedition.lcdui.graphics.CanvasWrapper;
+import javax.microedition.lcdui.graphics.FrameInterpolator;
 import javax.microedition.lcdui.graphics.GlesView;
 import javax.microedition.lcdui.graphics.ShaderProgram;
 import javax.microedition.lcdui.keyboard.KeyMapper;
@@ -135,6 +137,8 @@ public abstract class Canvas extends Displayable {
 	private static boolean screenshotRawMode;
 	private static int scaleType;
 	private static int screenGravity;
+	private static int frameGenMode;
+	private static boolean frameGenPixelSnap = true;
 
 	private final Object bufferLock = new Object();
 	private final Object surfaceLock = new Object();
@@ -156,6 +160,7 @@ public abstract class Canvas extends Displayable {
 	private boolean sizeChangedCalled;
 	private Image offscreen;
 	private Image offscreenCopy;
+	private FrameInterpolator frameInterpolator;
 	private int onX, onY, onWidth, onHeight;
 	private long lastFrameTime = System.currentTimeMillis();
 	private Handler uiHandler;
@@ -236,6 +241,56 @@ public abstract class Canvas extends Displayable {
 
 	public static void setScreenshotRawMode(boolean enable) {
 		screenshotRawMode = enable;
+	}
+
+	/**
+	 * Enables frame generation (interpolation between game frames).
+	 * Only supported by the OpenGL ES graphics mode.
+	 *
+	 * @param mode {@link FrameInterpolator#MODE_OFF} or {@link FrameInterpolator#MODE_RIFE}
+	 */
+	public static void setFrameGen(int mode) {
+		Canvas.frameGenMode = mode;
+	}
+
+	public static int getFrameGen() {
+		return frameGenMode;
+	}
+
+	/**
+	 * Keeps the hard edges of pixel art in interpolated frames.
+	 */
+	public static void setFrameGenPixelSnap(boolean enabled) {
+		Canvas.frameGenPixelSnap = enabled;
+	}
+
+	public static boolean isFrameGenPixelSnap() {
+		return frameGenPixelSnap;
+	}
+
+	/**
+	 * Enables or disables frame generation for this canvas at runtime.
+	 * Only the OpenGL ES graphics mode supports it.
+	 *
+	 * @param enabled true to generate frames with RIFE
+	 */
+	public void setFrameGenEnabled(boolean enabled) {
+		if (renderer == null) {
+			return;
+		}
+		if (enabled) {
+			if (frameInterpolator == null) {
+				frameInterpolator = new FrameInterpolator();
+			}
+			frameInterpolator.setPixelSnap(frameGenPixelSnap);
+			frameInterpolator.setMode(FrameInterpolator.MODE_RIFE);
+		} else if (frameInterpolator != null) {
+			frameInterpolator.release();
+			frameInterpolator = null;
+		}
+		if (fpsCounter != null) {
+			fpsCounter.setShowGameFps(isFrameGenActive());
+		}
 	}
 
 	public int getKeyCode(int gameAction) {
@@ -322,7 +377,9 @@ public abstract class Canvas extends Displayable {
 	}
 
 	public Single<Bitmap> getScreenShot() {
-		if (renderer != null && !screenshotRawMode) {
+		// with frame generation the back buffer may hold an interpolated frame,
+		// so always read the untouched game frame
+		if (renderer != null && !screenshotRawMode && !isFrameGenActive()) {
 			return renderer.takeScreenShot();
 		}
 		return Single.create(emitter -> {
@@ -542,6 +599,11 @@ public abstract class Canvas extends Displayable {
 				glesView.setRenderer(renderer);
 				glesView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
 				renderer.setView(glesView);
+				if (frameGenMode != FrameInterpolator.MODE_OFF) {
+					frameInterpolator = new FrameInterpolator();
+					frameInterpolator.setPixelSnap(frameGenPixelSnap);
+					frameInterpolator.setMode(frameGenMode);
+				}
 				innerView = glesView;
 			} else {
 				CanvasView canvasView = new CanvasView(this, activity);
@@ -573,6 +635,33 @@ public abstract class Canvas extends Displayable {
 		super.clearDisplayableView();
 		layout = null;
 		innerView = null;
+		if (frameInterpolator != null) {
+			frameInterpolator.release();
+			frameInterpolator = null;
+		}
+	}
+
+	private boolean isFrameGenActive() {
+		FrameInterpolator interpolator = frameInterpolator;
+		return interpolator != null && interpolator.getMode() != FrameInterpolator.MODE_OFF;
+	}
+
+	/**
+	 * Reports a freshly produced game frame to the frame interpolator and makes
+	 * sure the renderer keeps presenting frames until the pair is played back.
+	 * Must be called while holding {@link #bufferLock}.
+	 */
+	private void notifyNewFrame() {
+		if (!isFrameGenActive()) {
+			return;
+		}
+		frameInterpolator.onNewFrame(offscreenCopy.getBitmap());
+		if (fpsCounter != null) {
+			fpsCounter.incrementGame();
+		}
+		if (renderer != null) {
+			renderer.scheduleVsync();
+		}
 	}
 
 	public void setFullScreenMode(boolean flag) {
@@ -652,6 +741,7 @@ public abstract class Canvas extends Displayable {
 		}
 		synchronized (bufferLock) {
 			offscreenCopy.getSingleGraphics().flush(image, x, y, width, height);
+			notifyNewFrame();
 		}
 		requestFlushToScreen();
 	}
@@ -661,6 +751,7 @@ public abstract class Canvas extends Displayable {
 		limitFps();
 		synchronized (bufferLock) {
 			image.copyTo(offscreenCopy, x, y);
+			notifyNewFrame();
 		}
 		requestFlushToScreen();
 	}
@@ -791,7 +882,9 @@ public abstract class Canvas extends Displayable {
 		private GLSurfaceView mView;
 		private final int[] bgTextureId = new int[1];
 		private ShaderProgram program;
-		private boolean isStarted;
+		private volatile boolean isStarted;
+		private final Handler mainHandler = new Handler(Looper.getMainLooper());
+		private VsyncDriver vsyncDriver;
 
 		@Override
 		public void onSurfaceCreated(GL10 gl, EGLConfig config) {
@@ -819,12 +912,66 @@ public abstract class Canvas extends Displayable {
 		@Override
 		public void onDrawFrame(GL10 gl) {
 			glClear(GL_COLOR_BUFFER_BIT);
-			synchronized (bufferLock) {
-				GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, offscreenCopy.getBitmap(), 0);
+			Bitmap frame = frameInterpolator == null ? null : frameInterpolator.getFrame(System.nanoTime());
+			if (frame != null) {
+				GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame, 0);
+			} else {
+				synchronized (bufferLock) {
+					GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, offscreenCopy.getBitmap(), 0);
+				}
 			}
 			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 			if (fpsCounter != null) {
 				fpsCounter.increment();
+			}
+		}
+
+		/**
+		 * Asks for a frame on every vsync while the current pair of game frames
+		 * is still being played back by the interpolator.
+		 */
+		public void scheduleVsync() {
+			if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN) {
+				return;
+			}
+			if (vsyncDriver == null) {
+				vsyncDriver = new VsyncDriver();
+			}
+			vsyncDriver.schedule();
+		}
+
+		/**
+		 * Kept in a separate class so that {@link Choreographer} (API 16+) is not
+		 * loaded on older devices, where frame generation is unavailable anyway.
+		 */
+		private class VsyncDriver {
+			private boolean posted;
+			private final Choreographer.FrameCallback callback = frameTimeNanos -> {
+				posted = false;
+				if (!isStarted || mView == null || !isFrameGenActive()) {
+					return;
+				}
+				mView.requestRender();
+				if (frameInterpolator.hasPendingInterpolation(System.nanoTime())) {
+					schedule();
+				}
+			};
+
+			void schedule() {
+				mainHandler.post(() -> {
+					if (!isStarted || posted || !isFrameGenActive()) {
+						return;
+					}
+					posted = true;
+					Choreographer.getInstance().postFrameCallback(callback);
+				});
+			}
+
+			void cancel() {
+				mainHandler.post(() -> {
+					posted = false;
+					Choreographer.getInstance().removeFrameCallback(callback);
+				});
 			}
 		}
 
@@ -870,6 +1017,9 @@ public abstract class Canvas extends Displayable {
 
 		public void stop() {
 			isStarted = false;
+			if (vsyncDriver != null) {
+				vsyncDriver.cancel();
+			}
 			mView.onPause();
 		}
 
@@ -942,6 +1092,7 @@ public abstract class Canvas extends Displayable {
 			}
 			synchronized (bufferLock) {
 				offscreen.copyTo(offscreenCopy);
+				notifyNewFrame();
 			}
 			if (surface == null || !surface.isValid()) {
 				return;
@@ -1218,6 +1369,7 @@ public abstract class Canvas extends Displayable {
 			repaintInternal();
 			if (showFps) {
 				fpsCounter = new FpsCounter(overlayView);
+				fpsCounter.setShowGameFps(isFrameGenActive());
 				overlayView.addLayer(fpsCounter);
 			}
 			overlayView.addLayer(softBar, 0);

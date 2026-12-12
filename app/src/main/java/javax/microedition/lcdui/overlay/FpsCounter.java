@@ -26,7 +26,10 @@ public class FpsCounter extends TimerTask implements Layer {
 
 	private final View view;
 	private String prevFrameCount = "0";
+	private String prevGameFrameCount = "0";
 	private int totalFrameCount;
+	private int totalGameFrameCount;
+	private volatile boolean showGameFps;
 	private final Timer timer;
 
 	public FpsCounter(View view) {
@@ -37,18 +40,40 @@ public class FpsCounter extends TimerTask implements Layer {
 
 	public void run() {
 		prevFrameCount = String.valueOf(totalFrameCount);
+		prevGameFrameCount = String.valueOf(totalGameFrameCount);
 		totalFrameCount = 0;
+		totalGameFrameCount = 0;
 		view.postInvalidate();
 	}
 
+	/**
+	 * Counts a frame presented on screen.
+	 */
 	public void increment() {
 		totalFrameCount++;
+	}
+
+	/**
+	 * Counts a frame produced by the game.
+	 */
+	public void incrementGame() {
+		totalGameFrameCount++;
+	}
+
+	/**
+	 * When enabled, both the game frame rate and the presented frame rate are
+	 * shown (they differ while frame generation is active).
+	 */
+	public void setShowGameFps(boolean showGameFps) {
+		this.showGameFps = showGameFps;
 	}
 
 	public void paint(CanvasWrapper g) {
 		g.setFillColor(0x90000000);
 		g.setTextColor(0xFF00FF00);
-		g.drawBackgroundedText(prevFrameCount);
+		g.drawBackgroundedText(showGameFps
+				? prevGameFrameCount + " / " + prevFrameCount
+				: prevFrameCount);
 	}
 
 	public void stop() {

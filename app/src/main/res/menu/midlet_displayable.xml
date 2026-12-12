@@ -40,6 +40,11 @@
             android:checkable="true" />
 
         <item
+            android:id="@+id/action_frame_gen"
+            android:title="@string/action_frame_gen"
+            android:checkable="true" />
+
+        <item
             android:id="@+id/action_game_speed"
             android:title="@string/game_speed" />
 

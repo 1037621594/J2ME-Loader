@@ -29,7 +29,7 @@ import javax.microedition.util.ContextHolder;
 import ru.playsoftware.j2meloader.util.SparseIntArrayAdapter;
 
 public class ProfileModel {
-	public static final int VERSION = 3;
+	public static final int VERSION = 4;
 	/** True if this is a new profile (not yet saved to file) */
 	public final transient boolean isNew;
 
@@ -79,6 +79,14 @@ public class ProfileModel {
 
 	@SerializedName("Shader")
 	public ShaderInfo shader;
+
+	/** 0 - off, 1 - RIFE interpolation (OpenGL ES graphics mode only) */
+	@SerializedName("FrameGenMode")
+	public int frameGenMode;
+
+	/** Snap interpolated pixels back to real ones to keep pixel art edges */
+	@SerializedName("FrameGenPixelSnap")
+	public boolean frameGenPixelSnap;
 
 	@SerializedName("ParallelRedrawScreen")
 	public boolean parallelRedrawScreen;
@@ -178,6 +186,7 @@ public class ProfileModel {
 		screenScaleToFit = true;
 		screenKeepAspectRatio = true;
 		graphicsMode = 1;
+		frameGenPixelSnap = true;
 
 		fontSizeSmall = 18;
 		fontSizeMedium = 22;

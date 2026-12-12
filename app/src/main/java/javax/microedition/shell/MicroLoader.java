@@ -54,6 +54,7 @@ import javax.microedition.lcdui.Display;
 import javax.microedition.lcdui.Displayable;
 import javax.microedition.lcdui.Font;
 import javax.microedition.lcdui.event.EventQueue;
+import javax.microedition.lcdui.graphics.FrameInterpolator;
 import javax.microedition.lcdui.keyboard.KeyMapper;
 import javax.microedition.lcdui.keyboard.VirtualKeyboard;
 import javax.microedition.m3g.Graphics3D;
@@ -243,6 +244,18 @@ public class MicroLoader {
 		return Canvas.isTurboMode();
 	}
 
+	void setFrameGenEnabled(boolean enabled) {
+		Canvas.setFrameGen(enabled ? FrameInterpolator.MODE_RIFE : FrameInterpolator.MODE_OFF);
+	}
+
+	boolean isFrameGenEnabled() {
+		return Canvas.getFrameGen() != FrameInterpolator.MODE_OFF;
+	}
+
+	int getGraphicsMode() {
+		return params.graphicsMode;
+	}
+
 	void setSpeedMultiplier(float multiplier) {
 		TimeScale.setMultiplier(multiplier);
 	}
@@ -289,6 +302,8 @@ public class MicroLoader {
 				shader.dir = workDir + Config.SHADERS_DIR;
 			}
 			Canvas.setShaderFilter(shader);
+			Canvas.setFrameGen(params.frameGenMode);
+			Canvas.setFrameGenPixelSnap(params.frameGenPixelSnap);
 			Canvas.setForceFullscreen(params.forceFullscreen);
 			Canvas.setShowFps(params.showFps);
 			Canvas.setLimitFps(params.fpsLimit);

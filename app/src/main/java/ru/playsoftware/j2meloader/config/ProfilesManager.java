@@ -163,6 +163,10 @@ public class ProfilesManager {
 				}
 				params.screenGravity = 1;
 
+			case 3:
+				params.frameGenMode = 0;
+				params.frameGenPixelSnap = true;
+
 				params.version = ProfileModel.VERSION;
 				ProfilesManager.saveConfig(params);
 				break;

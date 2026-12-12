@@ -464,6 +464,9 @@ public class MicroActivity extends AppCompatActivity {
 			menu.findItem(R.id.action_game_speed_toggle).setVisible(true);
 			menu.findItem(R.id.action_turbo_mode).setChecked(microLoader.isTurboMode());
 			menu.findItem(R.id.action_game_speed_toggle).setChecked(isGameSpeedEnabled());
+			MenuItem frameGen = menu.findItem(R.id.action_frame_gen);
+			frameGen.setVisible(microLoader.getGraphicsMode() == 1);
+			frameGen.setChecked(microLoader.isFrameGenEnabled());
 			VirtualKeyboard vk = ContextHolder.getVk();
 			if (vk != null) {
 				boolean visible = vk.getLayoutEditMode() != VirtualKeyboard.LAYOUT_EOF;
@@ -514,6 +517,13 @@ public class MicroActivity extends AppCompatActivity {
 		} else if (id == R.id.action_turbo_mode) {
 			microLoader.setTurboMode(!microLoader.isTurboMode());
 			item.setChecked(microLoader.isTurboMode());
+		} else if (id == R.id.action_frame_gen) {
+			boolean enabled = !item.isChecked();
+			microLoader.setFrameGenEnabled(enabled);
+			if (current instanceof Canvas) {
+				((Canvas) current).setFrameGenEnabled(enabled);
+			}
+			item.setChecked(enabled);
 		} else if (id == R.id.action_game_speed) {
 			showGameSpeedDialog();
 		} else if (ContextHolder.getVk() != null) {

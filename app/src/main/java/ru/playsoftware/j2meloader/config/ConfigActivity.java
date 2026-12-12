@@ -226,14 +226,20 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 					case 3:
 						binding.parallelScreenRedrawingToggle.setVisibility(View.VISIBLE);
 						binding.shaderRoot.setVisibility(View.GONE);
+						binding.frameGenSelector.setEnabled(false);
+						binding.frameGenPixelSnapToggle.setEnabled(false);
 						break;
 					case 1:
 						binding.parallelScreenRedrawingToggle.setVisibility(View.GONE);
+						binding.frameGenSelector.setEnabled(true);
+						binding.frameGenPixelSnapToggle.setEnabled(true);
 						initShaderSpinner();
 						break;
 					case 2:
 						binding.parallelScreenRedrawingToggle.setVisibility(View.GONE);
 						binding.shaderRoot.setVisibility(View.GONE);
+						binding.frameGenSelector.setEnabled(false);
+						binding.frameGenPixelSnapToggle.setEnabled(false);
 				}
 			}
 
@@ -567,6 +573,8 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 		binding.parallelScreenRedrawingToggle.setChecked(params.parallelRedrawScreen);
 		binding.forceFullscreenToggle.setChecked(params.forceFullscreen);
 		binding.graphicalModeSelector.setSelection(params.graphicsMode);
+		binding.frameGenSelector.setSelection(params.frameGenMode);
+		binding.frameGenPixelSnapToggle.setChecked(params.frameGenPixelSnap);
 		binding.showFpsToggle.setChecked(params.showFps);
 		binding.shaderSelector.setSelection(0);
 		if (spShaderAdapter != null) {
@@ -639,6 +647,10 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 					params.shader = null;
 				else
 					params.shader = (ShaderInfo) binding.shaderSelector.getSelectedItem();
+				params.frameGenMode = binding.frameGenSelector.getSelectedItemPosition();
+				params.frameGenPixelSnap = binding.frameGenPixelSnapToggle.isChecked();
+			} else {
+				params.frameGenMode = 0;
 			}
 			params.parallelRedrawScreen = binding.parallelScreenRedrawingToggle.isChecked();
 			params.forceFullscreen = binding.forceFullscreenToggle.isChecked();

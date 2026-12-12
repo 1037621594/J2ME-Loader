@@ -367,6 +367,43 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/force_fullscreen_toggle" />
 
+            <TextView
+                android:id="@+id/frame_gen_hint"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/height_config_row"
+                android:gravity="center_vertical"
+                android:text="@string/PREF_FRAME_GEN"
+                android:textAppearance="?android:attr/textAppearanceSmall"
+                android:textColor="?attr/textColorSecondary"
+                android:textSize="15sp"
+                app:layout_constraintEnd_toStartOf="@+id/barrier_screen_config"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/show_fps_toggle"
+                app:layout_constraintWidth_min="wrap" />
+
+            <Spinner
+                android:id="@+id/frame_gen_selector"
+                style="@style/SwitchStyle"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/height_config_row"
+                android:entries="@array/pref_frame_gen_entries"
+                android:textColor="?attr/textColorSecondary"
+                android:textSize="15sp"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@+id/barrier_screen_config"
+                app:layout_constraintTop_toBottomOf="@+id/show_fps_toggle" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/frame_gen_pixel_snap_toggle"
+                style="@style/SwitchStyle"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/height_config_row"
+                android:checked="true"
+                android:text="@string/PREF_FRAME_GEN_PIXEL_SNAP"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_hint" />
+
 
             <TextView
                 android:id="@+id/fps_limit_hint"
@@ -380,7 +417,7 @@
                 android:textSize="15sp"
                 app:layout_constraintEnd_toStartOf="@+id/barrier_screen_config"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/show_fps_toggle"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_pixel_snap_toggle"
                 app:layout_constraintWidth_min="wrap" />
 
             <EditText
@@ -397,7 +434,7 @@
                 android:textDirection="ltr"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toEndOf="@+id/barrier_screen_config"
-                app:layout_constraintTop_toBottomOf="@+id/show_fps_toggle"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_pixel_snap_toggle"
                 tools:ignore="UnusedAttribute" />
 
             <androidx.constraintlayout.widget.Barrier
@@ -405,7 +442,7 @@
                 android:layout_width="10dp"
                 android:layout_height="match_parent"
                 app:barrierDirection="end"
-                app:constraint_referenced_ids="scale_ratio_hint,select_screen_background_color,screen_orientation_hint,scale_type_hint,graphical_mode_hint,fps_limit_hint,screen_gravity_hint" />
+                app:constraint_referenced_ids="scale_ratio_hint,select_screen_background_color,screen_orientation_hint,scale_type_hint,graphical_mode_hint,frame_gen_hint,fps_limit_hint,screen_gravity_hint" />
 
 
         </androidx.constraintlayout.widget.ConstraintLayout><!-- Screen -->
