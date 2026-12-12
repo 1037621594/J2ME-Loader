@@ -12,7 +12,9 @@ using namespace ncnn;
 
 Warp::Warp()
 {
+#if NCNN_VULKAN
     support_vulkan = false;
+#endif
 }
 
 int Warp::forward(const std::vector<Mat>& bottom_blobs, std::vector<Mat>& top_blobs, const Option& opt) const

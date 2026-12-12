@@ -18,6 +18,12 @@ android {
         resValue 'string', 'app_name', rootProject.name
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        externalNativeBuild {
+            ndkBuild {
+                // ndk-build defaults to APP_STL=none; the prebuilt ncnn needs libc++.
+                arguments 'APP_STL=c++_static'
+            }
+        }
     }
 
     signingConfigs {

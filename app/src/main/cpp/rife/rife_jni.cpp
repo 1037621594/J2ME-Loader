@@ -29,9 +29,12 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-DEFINE_LAYER_CREATOR(Warp)
-
 namespace {
+
+ncnn::Layer* Warp_layer_creator(void* /*userdata*/)
+{
+    return new Warp;
+}
 
 ncnn::Net g_net;
 std::mutex g_mutex;
@@ -106,7 +109,9 @@ Java_javax_microedition_lcdui_graphics_RifeNative_nativeInit(JNIEnv* env, jclass
     env->ReleaseStringUTFChars(binPath, binChars);
 
     g_net.clear();
+#if NCNN_VULKAN
     g_net.opt.use_vulkan_compute = false;
+#endif
     g_net.opt.num_threads = threads > 0 ? threads : 1;
     g_net.register_custom_layer("rife.Warp", Warp_layer_creator);
 
