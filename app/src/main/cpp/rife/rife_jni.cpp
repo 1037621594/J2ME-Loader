@@ -14,6 +14,8 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -28,6 +30,22 @@
 #define LOG_TAG "j2me-rife"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+// The prebuilt ncnn is built with a newer NDK whose libc++ headers call this
+// function (hardened/throw helpers). NDK 22's libc++_static does not export it,
+// so provide it here. Weak, so a newer libc++ can still override it.
+namespace std {
+inline namespace __ndk1 {
+__attribute__((weak, noreturn)) void __libcpp_verbose_abort(const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    __android_log_vprint(ANDROID_LOG_FATAL, LOG_TAG, format, args);
+    va_end(args);
+    abort();
+}
+} // namespace __ndk1
+} // namespace std
 
 namespace {
 
