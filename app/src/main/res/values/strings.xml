@@ -102,6 +102,9 @@
     <string name="PREF_FRAME_GEN_PRECISION">Motion estimation:</string>
     <string name="pref_frame_gen_precision_standard">Standard</string>
     <string name="pref_frame_gen_precision_fine">Fine (slower)</string>
+    <string name="PREF_FRAME_GEN_SCALE">Frame generation scale:</string>
+    <string name="pref_frame_gen_scale_auto">Auto</string>
+    <string name="pref_frame_gen_scale_native">Original (1×)</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">Keep pixel edges</string>
     <string name="action_frame_gen">Frame generation</string>
     <string name="frame_gen_unavailable">Frame generation is unavailable: %1$s</string>

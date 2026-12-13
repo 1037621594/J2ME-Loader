@@ -88,6 +88,9 @@
     <string name="PREF_FRAME_GEN_PRECISION">运动估计精度:</string>
     <string name="pref_frame_gen_precision_standard">标准</string>
     <string name="pref_frame_gen_precision_fine">精细（较慢）</string>
+    <string name="PREF_FRAME_GEN_SCALE">帧生成放大倍数:</string>
+    <string name="pref_frame_gen_scale_auto">自动</string>
+    <string name="pref_frame_gen_scale_native">原始（1×）</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">保持像素硬边</string>
     <string name="action_frame_gen">帧生成</string>
     <string name="frame_gen_unavailable">帧生成不可用：%1$s</string>

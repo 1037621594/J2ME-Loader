@@ -15,7 +15,7 @@ final class RegionMotion {
 	private final Rect[] regions = new Rect[MAX_REGIONS];
 	private final Rect bounds = new Rect();
 	private final int[] samples = new int[SAMPLE_COUNT * 2];
-	private final int[] shiftOffsets = new int[RADIUS * 2];
+	private final int[] shiftOffsets = new int[(RADIUS + 1) * (RADIUS + 1)];
 	private final int width;
 	private final int height;
 	private final byte[] coverage;
@@ -43,7 +43,7 @@ final class RegionMotion {
 		System.arraycopy(current, 0, currentPixels, 0, currentPixels.length);
 	}
 
-	ByteBuffer estimate(int blockSize) {
+	ByteBuffer estimate(int blockSize, int scale) {
 		int[] previous = previousPixels;
 		int[] current = currentPixels;
 		if (!collectRegions(previous, current, blockSize)) {
@@ -58,7 +58,7 @@ final class RegionMotion {
 			}
 			boolean scroll = count == 1 && region.width() >= width - RADIUS
 					&& region.height() >= height - RADIUS && matchesScroll(previous, current);
-			if (scroll || traceSprite(region, previous, current)) {
+			if (scroll || traceSprite(region, previous, current, scale)) {
 				if (!accepted) {
 					field.clear();
 					for (int pixel = 0; pixel < coverage.length; pixel++) field.putInt(0);
@@ -185,7 +185,7 @@ final class RegionMotion {
 		return true;
 	}
 
-	private boolean traceSprite(Rect region, int[] previous, int[] current) {
+	private boolean traceSprite(Rect region, int[] previous, int[] current, int scale) {
 		int offset = motionY * width + motionX;
 		for (int row = region.top; row < region.bottom; row++) {
 			for (int col = region.left; col < region.right; col++) {
@@ -208,7 +208,7 @@ final class RegionMotion {
 				}
 			}
 		}
-		int steps = intermediateShifts();
+		int steps = intermediateShifts(scale);
 		for (int row = region.top; row < region.bottom; row++) {
 			for (int col = region.left; col < region.right; col++) {
 				int pixel = row * width + col;
@@ -223,19 +223,21 @@ final class RegionMotion {
 		return true;
 	}
 
-	private int intermediateShifts() {
+	private int intermediateShifts(int scale) {
 		int horizontal = Math.abs(motionX);
 		int vertical = Math.abs(motionY);
-		int movedX = 0;
-		int movedY = 0;
 		int steps = 0;
-		while (movedX < horizontal || movedY < vertical) {
-			int nextX = (2 * movedX + 1) * vertical;
-			int nextY = (2 * movedY + 1) * horizontal;
-			if (nextX <= nextY) movedX++;
-			if (nextY <= nextX) movedY++;
-			if (movedX == horizontal && movedY == vertical) break;
-			shiftOffsets[steps++] = movedX * Integer.signum(motionX) + movedY * Integer.signum(motionY) * width;
+		int reach = 2 * scale - 1;
+		for (int movedY = 0; movedY <= vertical; movedY++) {
+			int centerY = 2 * scale * movedY;
+			for (int movedX = 0; movedX <= horizontal; movedX++) {
+				if (movedX == 0 && movedY == 0) continue;
+				if (movedX == horizontal && movedY == vertical) continue;
+				int centerX = 2 * scale * movedX;
+				if ((centerX - reach) * vertical >= (centerY + reach) * horizontal
+						|| (centerY - reach) * horizontal >= (centerX + reach) * vertical) continue;
+				shiftOffsets[steps++] = movedX * Integer.signum(motionX) + movedY * Integer.signum(motionY) * width;
+			}
 		}
 		return steps;
 	}

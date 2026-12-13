@@ -32,8 +32,7 @@ import static android.opengl.GLES20.*;
  * RegionMotion prepares a shared displacement and coverage map per frame pair.
  * The warp pass moves each accepted region as a unit, using real background
  * pixels where the moving foreground no longer covers the destination.
- * The result is copied into the texture the renderer draws from, so scaling
- * filters and custom shaders keep working unchanged.
+ * The renderer samples the output texture directly at its actual resolution.
  * <p>
  * All methods must be called on the GL thread. Every method that touches the GL
  * state restores what it changed, so the caller can keep relying on the bound
@@ -43,6 +42,8 @@ final class GpuFrameGen {
 	private static final String TAG = GpuFrameGen.class.getName();
 
 	private static final int DEFAULT_BLOCK = 8;
+	private static final long AUTO_PIXEL_LIMIT = 1920L * 1080;
+	private static final long MANUAL_PIXEL_LIMIT = 3840L * 2160;
 	/** Attribute location of the quad position, chosen to stay away from the usual 0 and 1. */
 	private static final int ATTR_POS = 2;
 
@@ -62,6 +63,7 @@ final class GpuFrameGen {
 			+ "uniform sampler2D uCurr;\n"
 			+ "uniform sampler2D uField;\n"
 			+ "uniform vec2 uSize;\n"
+			+ "uniform float uScale;\n"
 			+ "uniform float uT;\n"
 			+ "uniform float uSnap;\n"
 			+ "vec4 lookup(vec2 pixel) {\n"
@@ -71,7 +73,8 @@ final class GpuFrameGen {
 			+ "    return all(greaterThanEqual(pixel, vec2(0.0))) && all(lessThan(pixel, uSize));\n"
 			+ "}\n"
 			+ "void main() {\n"
-			+ "    vec2 pixel = floor(gl_FragCoord.xy);\n"
+			+ "    vec2 outputPixel = floor(gl_FragCoord.xy);\n"
+			+ "    vec2 pixel = floor(outputPixel / uScale);\n"
 			+ "    vec2 uv = (pixel + 0.5) / uSize;\n"
 			+ "    vec4 field = lookup(pixel);\n"
 			+ "    vec4 original = uT < 0.5 ? texture2D(uPrev, uv) : texture2D(uCurr, uv);\n"
@@ -80,7 +83,8 @@ final class GpuFrameGen {
 			+ "        return;\n"
 			+ "    }\n"
 			+ "    vec2 motion = field.rg - 128.0;\n"
-			+ "    vec2 previous = pixel - sign(motion) * floor(abs(motion) * uT + 0.5);\n"
+			+ "    vec2 shift = sign(motion) * floor(abs(motion) * uT * uScale + 0.5);\n"
+			+ "    vec2 previous = floor((outputPixel - shift) / uScale);\n"
 			+ "    vec2 current = previous + motion;\n"
 			+ "    if (field.a == 4.0) {\n"
 			+ "        if (!inside(previous) && !inside(current)) {\n"
@@ -116,7 +120,7 @@ final class GpuFrameGen {
 	private String error = "";
 
 	private int warpProgram;
-	private int uWarpPrev, uWarpCurr, uWarpField, uWarpSize, uWarpT, uWarpSnap;
+	private int uWarpPrev, uWarpCurr, uWarpField, uWarpSize, uWarpScale, uWarpT, uWarpSnap;
 
 	/** frame textures: [prevIndex] holds the previous game frame, the other one the current. */
 	private final int[] frameTex = new int[2];
@@ -128,6 +132,8 @@ final class GpuFrameGen {
 
 	private int width;
 	private int height;
+	private int requestedScale;
+	private int outputScale;
 	private boolean hasFrames;
 	private boolean fieldValid;
 	private int blockSize = DEFAULT_BLOCK;
@@ -156,10 +162,14 @@ final class GpuFrameGen {
 	 *
 	 * @return true if the size changed, so the current frame pair must be uploaded again
 	 */
-	boolean setBlockSize(int size) {
+	boolean configure(int size, int scale) {
 		int normalized = size == 4 ? 4 : DEFAULT_BLOCK;
-		if (normalized == blockSize) {
+		if (normalized == blockSize && requestedScale == scale) {
 			return false;
+		}
+		if (requestedScale != scale) {
+			requestedScale = scale;
+			outputScale = 0;
 		}
 		blockSize = normalized;
 		hasFrames = false;
@@ -172,7 +182,7 @@ final class GpuFrameGen {
 	 *
 	 * @return false if the device cannot run the passes, see {@link #getError()}
 	 */
-	boolean init() {
+	boolean init(boolean filter) {
 		release();
 		save();
 		try {
@@ -191,6 +201,7 @@ final class GpuFrameGen {
 			uWarpCurr = glGetUniformLocation(warpProgram, "uCurr");
 			uWarpField = glGetUniformLocation(warpProgram, "uField");
 			uWarpSize = glGetUniformLocation(warpProgram, "uSize");
+			uWarpScale = glGetUniformLocation(warpProgram, "uScale");
 			uWarpT = glGetUniformLocation(warpProgram, "uT");
 			uWarpSnap = glGetUniformLocation(warpProgram, "uSnap");
 
@@ -202,8 +213,9 @@ final class GpuFrameGen {
 			outTex = textures[3];
 			for (int texture : textures) {
 				glBindTexture(GL_TEXTURE_2D, texture);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+				int sampling = texture == outTex && filter ? GL_LINEAR : GL_NEAREST;
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sampling);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sampling);
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 			}
@@ -228,6 +240,7 @@ final class GpuFrameGen {
 		fieldValid = false;
 		width = 0;
 		height = 0;
+		outputScale = 0;
 	}
 
 	void release() {
@@ -251,7 +264,7 @@ final class GpuFrameGen {
 		}
 		save();
 		try {
-			if (prev.getWidth() != width || prev.getHeight() != height) {
+			if (prev.getWidth() != width || prev.getHeight() != height || outputScale == 0) {
 				if (!allocate(prev.getWidth(), prev.getHeight())) {
 					return false;
 				}
@@ -280,7 +293,7 @@ final class GpuFrameGen {
 
 	boolean prepareMotion() {
 		if (fieldValid) return true;
-		ByteBuffer field = motion.estimate(blockSize);
+		ByteBuffer field = motion.estimate(blockSize, outputScale);
 		if (field == null) return false;
 		save();
 		try {
@@ -293,23 +306,25 @@ final class GpuFrameGen {
 		}
 	}
 
-	/**
-	 * Renders the frame at position {@code t} (0 = previous, 1 = current game
-	 * frame) and copies it into {@code dstTexture}.
-	 *
-	 * @return false if nothing was written to {@code dstTexture}
-	 */
-	boolean draw(float t, boolean snap, int dstTexture) {
+	int outputWidth() {
+		return width * outputScale;
+	}
+
+	int outputHeight() {
+		return height * outputScale;
+	}
+
+	int outputTexture() {
+		return outTex;
+	}
+
+	boolean draw(float t, boolean snap) {
 		if (!ready || !hasFrames || !fieldValid) {
 			return false;
 		}
 		save();
 		try {
 			warp(t, snap);
-
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, dstTexture);
-			glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, width, height, 0);
 			return glGetError() == GL_NO_ERROR;
 		} finally {
 			restore();
@@ -318,7 +333,7 @@ final class GpuFrameGen {
 
 	private void warp(float t, boolean snap) {
 		glBindFramebuffer(GL_FRAMEBUFFER, outFbo);
-		glViewport(0, 0, width, height);
+		glViewport(0, 0, outputWidth(), outputHeight());
 		glUseProgram(warpProgram);
 		bindTexture(GL_TEXTURE0, frameTex[prevIndex]);
 		bindTexture(GL_TEXTURE1, frameTex[1 - prevIndex]);
@@ -327,6 +342,7 @@ final class GpuFrameGen {
 		glUniform1i(uWarpCurr, 1);
 		glUniform1i(uWarpField, 2);
 		glUniform2f(uWarpSize, width, height);
+		glUniform1f(uWarpScale, outputScale);
 		glUniform1f(uWarpT, t);
 		glUniform1f(uWarpSnap, snap ? 1f : 0f);
 		drawQuad();
@@ -353,19 +369,36 @@ final class GpuFrameGen {
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, fieldTex);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, null);
-		glBindTexture(GL_TEXTURE_2D, outTex);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, null);
+		if (glGetError() != GL_NO_ERROR) return fail("motion texture allocation failed");
 
+		int[] viewport = new int[2];
+		int[] precision = new int[1];
+		int[] textureLimit = new int[1];
+		glGetIntegerv(GL_MAX_TEXTURE_SIZE, textureLimit, 0);
+		glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport, 0);
+		glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, new int[2], 0, precision, 0);
+		int maxWidth = Math.min(textureLimit[0], viewport[0]);
+		int maxHeight = Math.min(textureLimit[0], viewport[1]);
+		int preferred = requestedScale == 0 ? 4 : requestedScale;
+		long pixelLimit = requestedScale == 0 ? AUTO_PIXEL_LIMIT : MANUAL_PIXEL_LIMIT;
+		if (glGetError() != GL_NO_ERROR || precision[0] < 16) preferred = 1;
+		glBindTexture(GL_TEXTURE_2D, outTex);
 		glBindFramebuffer(GL_FRAMEBUFFER, outFbo);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outTex, 0);
-		boolean complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-		if (!complete || glGetError() != GL_NO_ERROR) {
-			fail("framebuffer is not complete");
-			ready = false;
-			return false;
+		for (int scale = preferred; scale >= 1; scale /= 2) {
+			if (w > maxWidth / scale || h > maxHeight / scale) continue;
+			if (scale > 1 && (long) w * h * scale * scale > pixelLimit) continue;
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w * scale, h * scale, 0, GL_RGBA, GL_UNSIGNED_BYTE, null);
+			if (glGetError() != GL_NO_ERROR) continue;
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outTex, 0);
+			int status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+			if (glGetError() == GL_NO_ERROR && status == GL_FRAMEBUFFER_COMPLETE) {
+				outputScale = scale;
+				Log.i(TAG, "frame " + w + "x" + h + ", requested scale=" + requestedScale
+						+ ", output " + outputWidth() + "x" + outputHeight() + " (" + scale + "x)");
+				return true;
+			}
 		}
-		Log.i(TAG, "frame size " + w + "x" + h);
-		return true;
+		return fail("framebuffer is not complete even at native resolution");
 	}
 
 	private int compile(int type, String source) {

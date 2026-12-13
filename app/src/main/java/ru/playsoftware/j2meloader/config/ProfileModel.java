@@ -96,6 +96,9 @@ public class ProfileModel {
 	@SerializedName("FrameGenBlockSize")
 	public int frameGenBlockSize;
 
+	@SerializedName("FrameGenScale")
+	public int frameGenScale;
+
 	@SerializedName("ParallelRedrawScreen")
 	public boolean parallelRedrawScreen;
 

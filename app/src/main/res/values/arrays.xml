@@ -73,6 +73,18 @@
         <item>120</item>
         <item>144</item>
     </integer-array>
+    <string-array name="pref_frame_gen_scale_entries" tools:ignore="InconsistentArrays">
+        <item>@string/pref_frame_gen_scale_auto</item>
+        <item>@string/pref_frame_gen_scale_native</item>
+        <item>2×</item>
+        <item>4×</item>
+    </string-array>
+    <integer-array name="pref_frame_gen_scale_values">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+    </integer-array>
     <string-array name="pref_frame_gen_precision_entries" tools:ignore="InconsistentArrays">
         <item>@string/pref_frame_gen_precision_standard</item>
         <item>@string/pref_frame_gen_precision_fine</item>

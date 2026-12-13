@@ -229,6 +229,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenSelector.setEnabled(false);
 						binding.frameGenMaxFpsSelector.setEnabled(false);
 						binding.frameGenPrecisionSelector.setEnabled(false);
+						binding.frameGenScaleSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
 						break;
 					case 1:
@@ -236,6 +237,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenSelector.setEnabled(true);
 						binding.frameGenMaxFpsSelector.setEnabled(true);
 						binding.frameGenPrecisionSelector.setEnabled(true);
+						binding.frameGenScaleSelector.setEnabled(true);
 						binding.frameGenPixelSnapToggle.setEnabled(true);
 						initShaderSpinner();
 						break;
@@ -245,6 +247,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenSelector.setEnabled(false);
 						binding.frameGenMaxFpsSelector.setEnabled(false);
 						binding.frameGenPrecisionSelector.setEnabled(false);
+						binding.frameGenScaleSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
 				}
 			}
@@ -542,10 +545,10 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 		fontPresetTitles.add(title);
 	}
 
-	private int frameGenMaxFpsPosition(int fps) {
-		int[] values = getResources().getIntArray(R.array.pref_frame_gen_max_fps_values);
+	private int frameGenPosition(int arrayId, int value) {
+		int[] values = getResources().getIntArray(arrayId);
 		for (int i = 0; i < values.length; i++) {
-			if (values[i] == fps) {
+			if (values[i] == value) {
 				return i;
 			}
 		}
@@ -590,7 +593,10 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 		binding.forceFullscreenToggle.setChecked(params.forceFullscreen);
 		binding.graphicalModeSelector.setSelection(params.graphicsMode);
 		binding.frameGenSelector.setSelection(params.frameGenMode);
-		binding.frameGenMaxFpsSelector.setSelection(frameGenMaxFpsPosition(params.frameGenMaxFps));
+		binding.frameGenMaxFpsSelector.setSelection(frameGenPosition(
+				R.array.pref_frame_gen_max_fps_values, params.frameGenMaxFps));
+		binding.frameGenScaleSelector.setSelection(frameGenPosition(
+				R.array.pref_frame_gen_scale_values, params.frameGenScale));
 		binding.frameGenPrecisionSelector.setSelection(params.frameGenBlockSize == 4 ? 1 : 0);
 		binding.frameGenPixelSnapToggle.setChecked(params.frameGenPixelSnap);
 		binding.showFpsToggle.setChecked(params.showFps);
@@ -671,6 +677,8 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 				params.frameGenBlockSize = getResources().getIntArray(R.array.pref_frame_gen_block_size_values)[
 						binding.frameGenPrecisionSelector.getSelectedItemPosition()];
 				params.frameGenPixelSnap = binding.frameGenPixelSnapToggle.isChecked();
+				params.frameGenScale = getResources().getIntArray(R.array.pref_frame_gen_scale_values)[
+						binding.frameGenScaleSelector.getSelectedItemPosition()];
 			} else {
 				params.frameGenMode = 0;
 			}

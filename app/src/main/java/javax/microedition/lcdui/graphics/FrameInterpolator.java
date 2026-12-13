@@ -40,7 +40,7 @@ import javax.microedition.util.ContextHolder;
  * by {@link GpuFrameGen}. That costs one game frame of latency.
  * <p>
  * Threading: {@link #onNewFrame(Bitmap)} is called from the game thread,
- * {@link #render(long, int)} and the other GL methods from the GL thread.
+ * {@link #render(long, boolean)} and the other GL methods from the GL thread.
  */
 public class FrameInterpolator {
 	private static final String TAG = FrameInterpolator.class.getName();
@@ -69,6 +69,7 @@ public class FrameInterpolator {
 	private volatile int mode = MODE_OFF;
 	private volatile boolean pixelSnap = true;
 	private volatile int blockSize = 8;
+	private volatile int scale;
 	private volatile int maxFps;
 	private volatile UnavailableListener unavailableListener;
 	private final long displayIntervalNanos;
@@ -134,6 +135,10 @@ public class FrameInterpolator {
 		this.blockSize = size == 4 ? 4 : 8;
 	}
 
+	public void setScale(int scale) {
+		this.scale = scale == 1 || scale == 2 || scale == 4 ? scale : 0;
+	}
+
 	/**
 	 * @param maxFps highest frame rate to present, 0 for the display refresh rate
 	 */
@@ -196,13 +201,13 @@ public class FrameInterpolator {
 	}
 
 	/**
-	 * Draws the frame for the given moment into {@code dstTexture}. GL thread.
+	 * Draws the frame for the given moment into the interpolation texture. GL thread.
 	 *
 	 * @param nowNanos   current time, {@link System#nanoTime()}
-	 * @param dstTexture texture the renderer draws from, bound to GL_TEXTURE0
+	 * @param filter use linear filtering when displaying the result
 	 * @return false when the renderer should upload the untouched game frame
 	 */
-	public boolean render(long nowNanos, int dstTexture) {
+	public boolean render(long nowNanos, boolean filter) {
 		if (mode == MODE_OFF) {
 			return false;
 		}
@@ -220,10 +225,10 @@ public class FrameInterpolator {
 			if (gpu == null) {
 				gpu = new GpuFrameGen();
 			}
-			if (!gpu.isReady() && !gpu.init()) {
+			if (!gpu.isReady() && !gpu.init(filter)) {
 				return fail();
 			}
-			if (gpu.setBlockSize(blockSize)) {
+			if (gpu.configure(blockSize, scale)) {
 				uploadedPairId = -1;
 			}
 			if (uploadedPairId != pairId) {
@@ -245,7 +250,19 @@ public class FrameInterpolator {
 			}
 			position = (float) (System.nanoTime() - currFrameNanos) / intervalNanos;
 		}
-		return position < 1f - EDGE_EPSILON && g.draw(position, pixelSnap, dstTexture);
+		return position < 1f - EDGE_EPSILON && g.draw(position, pixelSnap);
+	}
+
+	public int getOutputTexture() {
+		return gpu.outputTexture();
+	}
+
+	public int getOutputWidth() {
+		return gpu.outputWidth();
+	}
+
+	public int getOutputHeight() {
+		return gpu.outputHeight();
 	}
 
 	private boolean fail() {

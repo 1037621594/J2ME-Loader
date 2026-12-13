@@ -143,6 +143,7 @@ public abstract class Canvas extends Displayable {
 	private static boolean frameGenPixelSnap = true;
 	private static int frameGenMaxFps;
 	private static int frameGenBlockSize = 8;
+	private static int frameGenScale;
 
 	private final Object bufferLock = new Object();
 	private final Object surfaceLock = new Object();
@@ -298,6 +299,10 @@ public abstract class Canvas extends Displayable {
 		return frameGenBlockSize;
 	}
 
+	public static void setFrameGenScale(int scale) {
+		frameGenScale = scale;
+	}
+
 	/**
 	 * Enables or disables frame generation for this canvas at runtime.
 	 * Only the OpenGL ES graphics mode supports it.
@@ -315,6 +320,7 @@ public abstract class Canvas extends Displayable {
 				frameInterpolator.setPixelSnap(frameGenPixelSnap);
 				frameInterpolator.setMaxFps(frameGenMaxFps);
 				frameInterpolator.setBlockSize(frameGenBlockSize);
+				frameInterpolator.setScale(frameGenScale);
 				frameInterpolator.setMode(FrameInterpolator.MODE_GPU);
 			}
 		} else {
@@ -685,6 +691,7 @@ public abstract class Canvas extends Displayable {
 		interpolator.setPixelSnap(frameGenPixelSnap);
 		interpolator.setMaxFps(frameGenMaxFps);
 		interpolator.setBlockSize(frameGenBlockSize);
+		interpolator.setScale(frameGenScale);
 		interpolator.setUnavailableListener(reason -> new Handler(Looper.getMainLooper()).post(() -> {
 			FpsCounter counter = fpsCounter;
 			if (counter != null) {
@@ -976,18 +983,26 @@ public abstract class Canvas extends Displayable {
 		public void onDrawFrame(GL10 gl) {
 			glClear(GL_COLOR_BUFFER_BIT);
 			FrameInterpolator interpolator = frameInterpolator;
-			if (interpolator != null && interpolator.render(System.nanoTime(), bgTextureId[0])) {
-				// the interpolation passes used their own vertex arrays and uniforms
-				Bitmap bitmap = offscreenCopy.getBitmap();
-				synchronized (vbo) {
-					program.loadVbo(vbo, bitmap.getWidth(), bitmap.getHeight());
-				}
+			boolean generated = interpolator != null && interpolator.render(System.nanoTime(), filter);
+			int textureWidth;
+			int textureHeight;
+			if (generated) {
+				glBindTexture(GL_TEXTURE_2D, interpolator.getOutputTexture());
+				textureWidth = interpolator.getOutputWidth();
+				textureHeight = interpolator.getOutputHeight();
 			} else {
 				synchronized (bufferLock) {
-					GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, offscreenCopy.getBitmap(), 0);
+					Bitmap bitmap = offscreenCopy.getBitmap();
+					GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+					textureWidth = bitmap.getWidth();
+					textureHeight = bitmap.getHeight();
 				}
 			}
+			synchronized (vbo) {
+				program.loadVbo(vbo, textureWidth, textureHeight);
+			}
 			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+			if (generated) glBindTexture(GL_TEXTURE_2D, bgTextureId[0]);
 			if (fpsCounter != null) {
 				fpsCounter.increment();
 			}
