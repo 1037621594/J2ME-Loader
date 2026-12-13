@@ -18,6 +18,9 @@ package javax.microedition.lcdui.graphics;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.util.Log;
 import android.view.Display;
 import android.view.WindowManager;
@@ -61,6 +64,7 @@ public class FrameInterpolator {
 	}
 
 	private final Object frameLock = new Object();
+	private final Paint snapshotPaint = new Paint();
 
 	private volatile int mode = MODE_OFF;
 	private volatile boolean pixelSnap = true;
@@ -93,6 +97,8 @@ public class FrameInterpolator {
 	private long lastPresentNanos;
 
 	public FrameInterpolator() {
+		snapshotPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+		snapshotPaint.setFilterBitmap(false);
 		displayIntervalNanos = readDisplayIntervalNanos();
 	}
 
@@ -157,7 +163,8 @@ public class FrameInterpolator {
 
 			final long now = System.nanoTime();
 			Bitmap target = obtainBuffer(w, h);
-			new android.graphics.Canvas(target).drawBitmap(source, 0, 0, null);
+			target.setDensity(source.getDensity());
+			new android.graphics.Canvas(target).drawBitmap(source, 0, 0, snapshotPaint);
 
 			// the previous newest frame becomes the previous one, its pixels are reused
 			int[] swap = diffA;
