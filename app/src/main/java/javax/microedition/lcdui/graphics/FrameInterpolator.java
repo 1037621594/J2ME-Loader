@@ -207,14 +207,13 @@ public class FrameInterpolator {
 			return false;
 		}
 		final GpuFrameGen g;
-		final float t;
+		final long renderingPair;
 		synchronized (frameLock) {
 			if (!hasPair || !eligible || noBenefit() || prevBitmap == null || currBitmap == null) {
 				return false;
 			}
 			long elapsed = nowNanos - currFrameNanos;
-			t = elapsed <= 0 ? 0f : (float) elapsed / intervalNanos;
-			if (t >= 1f - EDGE_EPSILON) {
+			if (elapsed >= intervalNanos * (1f - EDGE_EPSILON)) {
 				return false;
 			}
 
@@ -228,14 +227,25 @@ public class FrameInterpolator {
 				uploadedPairId = -1;
 			}
 			if (uploadedPairId != pairId) {
-				if (!gpu.setFrames(prevBitmap, currBitmap, uploadedPairId == pairId - 1)) {
+				if (!gpu.setFrames(prevBitmap, currBitmap, diffA, diffB, uploadedPairId == pairId - 1)) {
 					return fail();
 				}
 				uploadedPairId = pairId;
 			}
 			g = gpu;
+			renderingPair = pairId;
 		}
-		return g.draw(t, pixelSnap, dstTexture);
+		boolean prepared = g.prepareMotion();
+		final float position;
+		synchronized (frameLock) {
+			if (mode == MODE_OFF || renderingPair != pairId) return false;
+			if (!prepared) {
+				eligible = false;
+				return false;
+			}
+			position = (float) (System.nanoTime() - currFrameNanos) / intervalNanos;
+		}
+		return position < 1f - EDGE_EPSILON && g.draw(position, pixelSnap, dstTexture);
 	}
 
 	private boolean fail() {
