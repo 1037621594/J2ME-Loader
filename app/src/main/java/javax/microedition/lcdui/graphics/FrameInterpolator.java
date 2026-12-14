@@ -57,8 +57,6 @@ public class FrameInterpolator {
 	private static final long MIN_INTERVAL_NANOS = 8_000_000L;
 	private static final long MAX_INTERVAL_NANOS = 200_000_000L;
 	private static final long DEFAULT_DISPLAY_INTERVAL_NANOS = 16_666_667L;
-	private static final long AUTO_SCALE_UP_NANOS = 5_000_000_000L;
-	private static final int SLOW_FRAME_LIMIT = 3;
 
 	/** Called when frame generation turns itself off because the GPU path cannot run. */
 	public interface UnavailableListener {
@@ -81,7 +79,6 @@ public class FrameInterpolator {
 	private volatile boolean pixelSnap = true;
 	private volatile int blockSize = 8;
 	private volatile int scale;
-	private volatile int autoScaleCap = 4;
 	private volatile int maxFps;
 	private volatile UnavailableListener unavailableListener;
 	private final long displayIntervalNanos;
@@ -167,11 +164,6 @@ public class FrameInterpolator {
 	// main thread only
 	private long nextPresentNanos;
 
-	// GL thread only
-	private long lastGeneratedNanos;
-	private long lastGeneratedPair = -1;
-	private long scaleStableSince;
-	private int slowFrames;
 
 	public FrameInterpolator() {
 		snapshotPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
@@ -301,7 +293,7 @@ public class FrameInterpolator {
 			pairId++;
 			if (prevBitmap != null && prevPixels != null && currPixels != null) {
 				hasPair = true;
-				pairScale = scale == 0 ? autoScaleCap : scale;
+				pairScale = scale == 0 ? 4 : scale;
 				eligible = !noBenefit();
 				if (eligible) {
 					queueMotionLocked();
@@ -382,9 +374,6 @@ public class FrameInterpolator {
 			drawNanos.addAndGet(System.nanoTime() - drawStart);
 			drawCount.incrementAndGet();
 		}
-		if (drawn) {
-			updateAutoScale(System.nanoTime(), renderingPair);
-		}
 		return drawn;
 	}
 
@@ -392,10 +381,24 @@ public class FrameInterpolator {
 		return gpu.outputTexture();
 	}
 
-	/** Returns the already uploaded latest game frame, or 0 when it is not available. */
+	/** Returns a temporally safe real-frame texture, or 0 when the renderer must upload it. */
 	public int getCurrentTexture() {
 		synchronized (frameLock) {
-			return gpu != null && uploadedPairId == pairId ? gpu.currentTexture() : 0;
+			if (gpu == null) return 0;
+			boolean waiting = mode != MODE_OFF && hasPair && eligible && !gpu.hasMotion()
+					&& System.nanoTime() - currFrameNanos < intervalNanos;
+			if (waiting) {
+				// Never show the newest frame and then jump backwards to an interpolated position.
+				if (uploadedPairId == pairId) return gpu.previousTexture();
+				if (uploadedPairId == pairId - 1 && gpu.currentTexture() != 0) {
+					return gpu.currentTexture();
+				}
+				// No continuous previous frame is available; keep showing real frames for this pair.
+				eligible = false;
+				discardMotionLocked();
+				return 0;
+			}
+			return uploadedPairId == pairId ? gpu.currentTexture() : 0;
 		}
 	}
 
@@ -533,45 +536,6 @@ public class FrameInterpolator {
 		return created;
 	}
 
-	private void updateAutoScale(long now, long renderingPair) {
-		if (scale != 0) {
-			lastGeneratedPair = renderingPair;
-			lastGeneratedNanos = now;
-			return;
-		}
-		boolean scaleChanged = false;
-		if (lastGeneratedPair == renderingPair && lastGeneratedNanos != 0) {
-			long delta = now - lastGeneratedNanos;
-			long present = presentIntervalNanos();
-			if (delta > present + present * 4 / 5) {
-				slowFrames++;
-				scaleStableSince = now;
-			} else {
-				slowFrames = 0;
-			}
-		}
-		if (slowFrames >= SLOW_FRAME_LIMIT && autoScaleCap > 1) {
-			autoScaleCap /= 2;
-			slowFrames = 0;
-			scaleStableSince = now;
-			scaleChanged = true;
-			Log.i(TAG, "Auto scale reduced to " + autoScaleCap + "x");
-		} else if (autoScaleCap < 4) {
-			if (scaleStableSince == 0) scaleStableSince = now;
-			if (now - scaleStableSince >= AUTO_SCALE_UP_NANOS) {
-				autoScaleCap *= 2;
-				slowFrames = 0;
-				scaleStableSince = now;
-				scaleChanged = true;
-				Log.i(TAG, "Auto scale raised to " + autoScaleCap + "x");
-			}
-		} else {
-			scaleStableSince = now;
-		}
-		lastGeneratedPair = renderingPair;
-		lastGeneratedNanos = scaleChanged ? 0 : now;
-	}
-
 	private PixelBuffer obtainPixels() {
 		for (PixelBuffer buffer : pixelPool) {
 			if (buffer != currPixels && buffer.users == 0) {
@@ -644,7 +608,7 @@ public class FrameInterpolator {
 			}
 			synchronized (frameLock) {
 				releaseTask(task);
-				if (!released && mode != MODE_OFF && task.pairId == pairId) {
+				if (!released && mode != MODE_OFF && eligible && task.pairId == pairId) {
 					eligible = estimate != null && estimate.eligible && estimate.field != null;
 					if (eligible) {
 						motionResult = new MotionResult(task.pairId, estimate.field);

@@ -10,8 +10,8 @@ final class RegionMotion {
 	private static final int RADIUS = 16;
 	private static final int MAX_REGIONS = 32;
 	private static final int SAMPLE_COUNT = 64;
-	private static final int MIN_CHANGED_PIXELS = 8;
 	private static final float SCENE_CUT_THRESHOLD = 24f;
+	private static final float STATIC_THRESHOLD = 0.35f;
 	private static final int PREVIOUS = 1;
 	private static final int CURRENT = 2;
 	private final Rect[] regions = new Rect[MAX_REGIONS];
@@ -54,7 +54,7 @@ final class RegionMotion {
 		boolean collected = collectRegions(previous, current, blockSize);
 		result.changedPixels = changedPixels;
 		result.meanDiff = diffSamples == 0 ? 0f : (float) diffSum / diffSamples;
-		result.eligible = collected && changedPixels >= MIN_CHANGED_PIXELS
+		result.eligible = collected && result.meanDiff >= STATIC_THRESHOLD
 				&& result.meanDiff <= SCENE_CUT_THRESHOLD;
 		if (!result.eligible) {
 			return result;
@@ -158,18 +158,6 @@ final class RegionMotion {
 		}
 		int rangeX = Math.min(RADIUS, region.width() - 1);
 		int rangeY = Math.min(RADIUS, region.height() - 1);
-		if (blockSize != 4 && (rangeX > 1 || rangeY > 1)) {
-			if (searchMotion(region, previous, current, size,
-					-rangeX, -rangeY, rangeX, rangeY, 2)) {
-				int coarseX = motionX;
-				int coarseY = motionY;
-				if (searchMotion(region, previous, current, size,
-						Math.max(-rangeX, coarseX - 1), Math.max(-rangeY, coarseY - 1),
-						Math.min(rangeX, coarseX + 1), Math.min(rangeY, coarseY + 1), 1)) {
-					return true;
-				}
-			}
-		}
 		return searchMotion(region, previous, current, size,
 				-rangeX, -rangeY, rangeX, rangeY, 1);
 	}

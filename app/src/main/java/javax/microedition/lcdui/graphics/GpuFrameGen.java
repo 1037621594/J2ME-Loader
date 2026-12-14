@@ -335,6 +335,10 @@ final class GpuFrameGen {
 		return hasFrames ? frameTex[1 - prevIndex] : 0;
 	}
 
+	int previousTexture() {
+		return hasFrames ? frameTex[prevIndex] : 0;
+	}
+
 	boolean draw(float t, boolean snap, int mainProgram, int viewportWidth, int viewportHeight) {
 		if (!ready || !hasFrames || !fieldValid) {
 			return false;
