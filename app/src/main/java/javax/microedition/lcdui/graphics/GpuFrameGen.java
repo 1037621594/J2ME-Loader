@@ -64,6 +64,7 @@ final class GpuFrameGen {
 			+ "uniform sampler2D uField;\n"
 			+ "uniform vec2 uSize;\n"
 			+ "uniform float uScale;\n"
+			+ "uniform float uInvScale;\n"
 			+ "uniform float uT;\n"
 			+ "uniform float uSnap;\n"
 			+ "vec4 lookup(vec2 pixel) {\n"
@@ -74,7 +75,7 @@ final class GpuFrameGen {
 			+ "}\n"
 			+ "void main() {\n"
 			+ "    vec2 outputPixel = floor(gl_FragCoord.xy);\n"
-			+ "    vec2 pixel = floor(outputPixel / uScale);\n"
+			+ "    vec2 pixel = floor(outputPixel * uInvScale);\n"
 			+ "    vec2 uv = (pixel + 0.5) / uSize;\n"
 			+ "    vec4 field = lookup(pixel);\n"
 			+ "    vec4 original = uT < 0.5 ? texture2D(uPrev, uv) : texture2D(uCurr, uv);\n"
@@ -84,7 +85,7 @@ final class GpuFrameGen {
 			+ "    }\n"
 			+ "    vec2 motion = field.rg - 128.0;\n"
 			+ "    vec2 shift = sign(motion) * floor(abs(motion) * uT * uScale + 0.5);\n"
-			+ "    vec2 previous = floor((outputPixel - shift) / uScale);\n"
+			+ "    vec2 previous = floor((outputPixel - shift) * uInvScale);\n"
 			+ "    vec2 current = previous + motion;\n"
 			+ "    if (field.a == 4.0) {\n"
 			+ "        if (!inside(previous) && !inside(current)) {\n"
@@ -120,19 +121,20 @@ final class GpuFrameGen {
 	private String error = "";
 
 	private int warpProgram;
-	private int uWarpPrev, uWarpCurr, uWarpField, uWarpSize, uWarpScale, uWarpT, uWarpSnap;
+	private int uWarpPrev, uWarpCurr, uWarpField, uWarpSize, uWarpScale, uWarpInvScale;
+	private int uWarpT, uWarpSnap;
 
 	/** frame textures: [prevIndex] holds the previous game frame, the other one the current. */
 	private final int[] frameTex = new int[2];
 	private int prevIndex;
 	private int fieldTex;
 	private int outTex;
-	private RegionMotion motion;
 	private int outFbo;
 
 	private int width;
 	private int height;
 	private int requestedScale;
+	private boolean automaticScale;
 	private int outputScale;
 	private boolean hasFrames;
 	private boolean fieldValid;
@@ -162,13 +164,14 @@ final class GpuFrameGen {
 	 *
 	 * @return true if the size changed, so the current frame pair must be uploaded again
 	 */
-	boolean configure(int size, int scale) {
+	boolean configure(int size, int scale, boolean automatic) {
 		int normalized = size == 4 ? 4 : DEFAULT_BLOCK;
-		if (normalized == blockSize && requestedScale == scale) {
+		if (normalized == blockSize && requestedScale == scale && automaticScale == automatic) {
 			return false;
 		}
-		if (requestedScale != scale) {
+		if (requestedScale != scale || automaticScale != automatic) {
 			requestedScale = scale;
+			automaticScale = automatic;
 			outputScale = 0;
 		}
 		blockSize = normalized;
@@ -202,8 +205,13 @@ final class GpuFrameGen {
 			uWarpField = glGetUniformLocation(warpProgram, "uField");
 			uWarpSize = glGetUniformLocation(warpProgram, "uSize");
 			uWarpScale = glGetUniformLocation(warpProgram, "uScale");
+			uWarpInvScale = glGetUniformLocation(warpProgram, "uInvScale");
 			uWarpT = glGetUniformLocation(warpProgram, "uT");
 			uWarpSnap = glGetUniformLocation(warpProgram, "uSnap");
+			glUseProgram(warpProgram);
+			glUniform1i(uWarpPrev, 0);
+			glUniform1i(uWarpCurr, 1);
+			glUniform1i(uWarpField, 2);
 
 			int[] textures = new int[4];
 			glGenTextures(4, textures, 0);
@@ -234,7 +242,6 @@ final class GpuFrameGen {
 
 	/** The GL context was lost: every object is gone, nothing may be deleted. */
 	void invalidate() {
-		motion = null;
 		ready = false;
 		hasFrames = false;
 		fieldValid = false;
@@ -258,7 +265,7 @@ final class GpuFrameGen {
 	 * @param consecutive true if {@code prev} is the frame that was uploaded as
 	 *                    {@code curr} last time, so only one upload is needed
 	 */
-	boolean setFrames(Bitmap prev, Bitmap curr, int[] previous, int[] current, boolean consecutive) {
+	boolean setFrames(Bitmap prev, Bitmap curr, boolean consecutive) {
 		if (!ready) {
 			return false;
 		}
@@ -275,11 +282,10 @@ final class GpuFrameGen {
 				prevIndex = 1 - prevIndex;
 			} else {
 				glBindTexture(GL_TEXTURE_2D, frameTex[prevIndex]);
-				GLUtils.texImage2D(GL_TEXTURE_2D, 0, prev, 0);
+				GLUtils.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, prev);
 			}
 			glBindTexture(GL_TEXTURE_2D, frameTex[1 - prevIndex]);
-			GLUtils.texImage2D(GL_TEXTURE_2D, 0, curr, 0);
-			motion.snapshot(previous, current);
+			GLUtils.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, curr);
 			hasFrames = true;
 			fieldValid = false;
 			if (glGetError() != GL_NO_ERROR) {
@@ -291,12 +297,15 @@ final class GpuFrameGen {
 		}
 	}
 
-	boolean prepareMotion() {
+	boolean hasMotion() {
+		return fieldValid;
+	}
+
+	boolean uploadMotion(ByteBuffer field) {
 		if (fieldValid) return true;
-		ByteBuffer field = motion.estimate(blockSize, outputScale);
-		if (field == null) return false;
 		save();
 		try {
+			field.rewind();
 			bindTexture(GL_TEXTURE0, fieldTex);
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, field);
 			fieldValid = glGetError() == GL_NO_ERROR;
@@ -304,6 +313,10 @@ final class GpuFrameGen {
 		} finally {
 			restore();
 		}
+	}
+
+	int outputScale() {
+		return outputScale;
 	}
 
 	int outputWidth() {
@@ -318,16 +331,24 @@ final class GpuFrameGen {
 		return outTex;
 	}
 
-	boolean draw(float t, boolean snap) {
+	int currentTexture() {
+		return hasFrames ? frameTex[1 - prevIndex] : 0;
+	}
+
+	boolean draw(float t, boolean snap, int mainProgram, int viewportWidth, int viewportHeight) {
 		if (!ready || !hasFrames || !fieldValid) {
 			return false;
 		}
-		save();
 		try {
 			warp(t, snap);
-			return glGetError() == GL_NO_ERROR;
+			return true;
 		} finally {
-			restore();
+			// The caller owns the default framebuffer and its main program, so no GL queries are needed.
+			glDisableVertexAttribArray(ATTR_POS);
+			glActiveTexture(GL_TEXTURE0);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			glViewport(0, 0, viewportWidth, viewportHeight);
+			glUseProgram(mainProgram);
 		}
 	}
 
@@ -338,11 +359,6 @@ final class GpuFrameGen {
 		bindTexture(GL_TEXTURE0, frameTex[prevIndex]);
 		bindTexture(GL_TEXTURE1, frameTex[1 - prevIndex]);
 		bindTexture(GL_TEXTURE2, fieldTex);
-		glUniform1i(uWarpPrev, 0);
-		glUniform1i(uWarpCurr, 1);
-		glUniform1i(uWarpField, 2);
-		glUniform2f(uWarpSize, width, height);
-		glUniform1f(uWarpScale, outputScale);
 		glUniform1f(uWarpT, t);
 		glUniform1f(uWarpSnap, snap ? 1f : 0f);
 		drawQuad();
@@ -363,7 +379,6 @@ final class GpuFrameGen {
 	private boolean allocate(int w, int h) {
 		width = w;
 		height = h;
-		motion = new RegionMotion(w, h);
 		hasFrames = false;
 
 		glActiveTexture(GL_TEXTURE0);
@@ -380,7 +395,7 @@ final class GpuFrameGen {
 		int maxWidth = Math.min(textureLimit[0], viewport[0]);
 		int maxHeight = Math.min(textureLimit[0], viewport[1]);
 		int preferred = requestedScale == 0 ? 4 : requestedScale;
-		long pixelLimit = requestedScale == 0 ? AUTO_PIXEL_LIMIT : MANUAL_PIXEL_LIMIT;
+		long pixelLimit = automaticScale ? AUTO_PIXEL_LIMIT : MANUAL_PIXEL_LIMIT;
 		if (glGetError() != GL_NO_ERROR || precision[0] < 16) preferred = 1;
 		glBindTexture(GL_TEXTURE_2D, outTex);
 		glBindFramebuffer(GL_FRAMEBUFFER, outFbo);
@@ -393,6 +408,15 @@ final class GpuFrameGen {
 			int status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 			if (glGetError() == GL_NO_ERROR && status == GL_FRAMEBUFFER_COMPLETE) {
 				outputScale = scale;
+				for (int texture : frameTex) {
+					glBindTexture(GL_TEXTURE_2D, texture);
+					glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, null);
+				}
+				if (glGetError() != GL_NO_ERROR) return fail("frame texture allocation failed");
+				glUseProgram(warpProgram);
+				glUniform2f(uWarpSize, width, height);
+				glUniform1f(uWarpScale, outputScale);
+				glUniform1f(uWarpInvScale, 1f / outputScale);
 				Log.i(TAG, "frame " + w + "x" + h + ", requested scale=" + requestedScale
 						+ ", output " + outputWidth() + "x" + outputHeight() + " (" + scale + "x)");
 				return true;

@@ -144,6 +144,7 @@ public abstract class Canvas extends Displayable {
 	private static int frameGenMaxFps;
 	private static int frameGenBlockSize = 8;
 	private static int frameGenScale;
+	private static boolean frameGenShowTiming;
 
 	private final Object bufferLock = new Object();
 	private final Object surfaceLock = new Object();
@@ -303,6 +304,10 @@ public abstract class Canvas extends Displayable {
 		frameGenScale = scale;
 	}
 
+	public static void setFrameGenShowTiming(boolean enabled) {
+		frameGenShowTiming = enabled;
+	}
+
 	/**
 	 * Enables or disables frame generation for this canvas at runtime.
 	 * Only the OpenGL ES graphics mode supports it.
@@ -327,7 +332,8 @@ public abstract class Canvas extends Displayable {
 			releaseFrameInterpolator();
 		}
 		if (fpsCounter != null) {
-			fpsCounter.setShowGameFps(isFrameGenActive());
+			fpsCounter.setFrameInterpolator(frameInterpolator);
+			fpsCounter.setShowGameFps(showFps && isFrameGenActive());
 		}
 	}
 
@@ -681,6 +687,9 @@ public abstract class Canvas extends Displayable {
 			return;
 		}
 		interpolator.release();
+		if (fpsCounter != null) {
+			fpsCounter.setFrameInterpolator(null);
+		}
 		if (renderer != null) {
 			renderer.queueGlEvent(interpolator::releaseGl);
 		}
@@ -688,6 +697,7 @@ public abstract class Canvas extends Displayable {
 
 	private FrameInterpolator createFrameInterpolator(int mode) {
 		FrameInterpolator interpolator = new FrameInterpolator();
+		interpolator.setTimingEnabled(frameGenShowTiming);
 		interpolator.setPixelSnap(frameGenPixelSnap);
 		interpolator.setMaxFps(frameGenMaxFps);
 		interpolator.setBlockSize(frameGenBlockSize);
@@ -948,6 +958,9 @@ public abstract class Canvas extends Displayable {
 		private GLSurfaceView mView;
 		private final int[] bgTextureId = new int[1];
 		private ShaderProgram program;
+		private long rawFrameId = -1;
+		private int rawFrameWidth;
+		private int rawFrameHeight;
 		private volatile boolean isStarted;
 		private final Handler mainHandler = new Handler(Looper.getMainLooper());
 		private VsyncDriver vsyncDriver;
@@ -955,6 +968,7 @@ public abstract class Canvas extends Displayable {
 		@Override
 		public void onSurfaceCreated(GL10 gl, EGLConfig config) {
 			program = new ShaderProgram(shaderFilter);
+			rawFrameId = -1;
 			int c = Canvas.backgroundColor;
 			glClearColor((c >> 16 & 0xff) / 255.0f, (c >> 8 & 0xff) / 255.0f, (c & 0xff) / 255.0f, 1.0f);
 			glDisable(GL_BLEND);
@@ -983,7 +997,8 @@ public abstract class Canvas extends Displayable {
 		public void onDrawFrame(GL10 gl) {
 			glClear(GL_COLOR_BUFFER_BIT);
 			FrameInterpolator interpolator = frameInterpolator;
-			boolean generated = interpolator != null && interpolator.render(System.nanoTime(), filter);
+			boolean generated = interpolator != null && interpolator.render(
+					System.nanoTime(), filter, program.id, displayWidth, displayHeight);
 			int textureWidth;
 			int textureHeight;
 			if (generated) {
@@ -991,11 +1006,26 @@ public abstract class Canvas extends Displayable {
 				textureWidth = interpolator.getOutputWidth();
 				textureHeight = interpolator.getOutputHeight();
 			} else {
-				synchronized (bufferLock) {
-					Bitmap bitmap = offscreenCopy.getBitmap();
-					GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
-					textureWidth = bitmap.getWidth();
-					textureHeight = bitmap.getHeight();
+				int currentTexture = interpolator == null ? 0 : interpolator.getCurrentTexture();
+				if (currentTexture != 0) {
+					glBindTexture(GL_TEXTURE_2D, currentTexture);
+					textureWidth = offscreenCopy.getWidth();
+					textureHeight = offscreenCopy.getHeight();
+				} else {
+					glBindTexture(GL_TEXTURE_2D, bgTextureId[0]);
+					synchronized (bufferLock) {
+						Bitmap bitmap = offscreenCopy.getBitmap();
+						textureWidth = bitmap.getWidth();
+						textureHeight = bitmap.getHeight();
+						long frameId = interpolator == null ? -1 : interpolator.getCurrentFrameId();
+						if (frameId < 0 || frameId != rawFrameId
+								|| textureWidth != rawFrameWidth || textureHeight != rawFrameHeight) {
+							GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+							rawFrameId = frameId;
+							rawFrameWidth = textureWidth;
+							rawFrameHeight = textureHeight;
+						}
+					}
 				}
 			}
 			synchronized (vbo) {
@@ -1028,26 +1058,35 @@ public abstract class Canvas extends Displayable {
 		 */
 		private class VsyncDriver {
 			private boolean posted;
+			private boolean finalPending;
 			private final Choreographer.FrameCallback callback = frameTimeNanos -> {
 				posted = false;
 				FrameInterpolator interpolator = frameInterpolator;
 				if (!isStarted || mView == null || interpolator == null
 						|| interpolator.getMode() == FrameInterpolator.MODE_OFF) {
+					finalPending = false;
 					return;
 				}
-				final long now = System.nanoTime();
-				final boolean pending = interpolator.hasPendingInterpolation(now);
-				// the last frame of a pair is always presented, so the screen ends on the game frame
-				if (!pending || interpolator.shouldPresent(now)) {
+				final boolean pending = interpolator.hasPendingInterpolation(frameTimeNanos);
+				finalPending |= pending;
+				if (interpolator.shouldPresent(frameTimeNanos)) {
 					mView.requestRender();
+					finalPending = false;
 				}
-				if (pending) {
-					schedule();
+				if (pending || finalPending) {
+					schedule(false);
 				}
 			};
 
 			void schedule() {
+				schedule(true);
+			}
+
+			private void schedule(boolean needsFinalFrame) {
 				mainHandler.post(() -> {
+					if (needsFinalFrame) {
+						finalPending = true;
+					}
 					if (!isStarted || posted || !isFrameGenActive()) {
 						return;
 					}
@@ -1059,6 +1098,7 @@ public abstract class Canvas extends Displayable {
 			void cancel() {
 				mainHandler.post(() -> {
 					posted = false;
+					finalPending = false;
 					Choreographer.getInstance().removeFrameCallback(callback);
 				});
 			}
@@ -1462,9 +1502,12 @@ public abstract class Canvas extends Displayable {
 			surface = holder.getSurface();
 			Display.postEvent(CanvasEvent.getInstance(Canvas.this, CanvasEvent.SHOW_NOTIFY));
 			repaintInternal();
-			if (showFps) {
+			if (showFps || (graphicsMode == 1 && frameGenShowTiming)) {
 				fpsCounter = new FpsCounter(overlayView);
-				fpsCounter.setShowGameFps(isFrameGenActive());
+				fpsCounter.setShowFps(showFps);
+				fpsCounter.setShowTiming(frameGenShowTiming);
+				fpsCounter.setFrameInterpolator(frameInterpolator);
+				fpsCounter.setShowGameFps(showFps && isFrameGenActive());
 				overlayView.addLayer(fpsCounter);
 			}
 			overlayView.addLayer(softBar, 0);
@@ -1503,7 +1546,7 @@ public abstract class Canvas extends Displayable {
 
 	private void requestFlushToScreen() {
 		if (graphicsMode == 1) {
-			if (innerView != null) {
+			if (innerView != null && !isFrameGenActive()) {
 				renderer.requestRender();
 			}
 		} else if (graphicsMode == 2) {

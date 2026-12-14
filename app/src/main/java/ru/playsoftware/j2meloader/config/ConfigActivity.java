@@ -231,6 +231,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenPrecisionSelector.setEnabled(false);
 						binding.frameGenScaleSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
+												binding.frameGenShowTimingToggle.setEnabled(false);
 						break;
 					case 1:
 						binding.parallelScreenRedrawingToggle.setVisibility(View.GONE);
@@ -239,6 +240,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenPrecisionSelector.setEnabled(true);
 						binding.frameGenScaleSelector.setEnabled(true);
 						binding.frameGenPixelSnapToggle.setEnabled(true);
+												binding.frameGenShowTimingToggle.setEnabled(true);
 						initShaderSpinner();
 						break;
 					case 2:
@@ -249,6 +251,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 						binding.frameGenPrecisionSelector.setEnabled(false);
 						binding.frameGenScaleSelector.setEnabled(false);
 						binding.frameGenPixelSnapToggle.setEnabled(false);
+												binding.frameGenShowTimingToggle.setEnabled(false);
 				}
 			}
 
@@ -599,6 +602,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 				R.array.pref_frame_gen_scale_values, params.frameGenScale));
 		binding.frameGenPrecisionSelector.setSelection(params.frameGenBlockSize == 4 ? 1 : 0);
 		binding.frameGenPixelSnapToggle.setChecked(params.frameGenPixelSnap);
+		binding.frameGenShowTimingToggle.setChecked(params.frameGenShowTiming);
 		binding.showFpsToggle.setChecked(params.showFps);
 		binding.shaderSelector.setSelection(0);
 		if (spShaderAdapter != null) {
@@ -685,6 +689,7 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
 			params.parallelRedrawScreen = binding.parallelScreenRedrawingToggle.isChecked();
 			params.forceFullscreen = binding.forceFullscreenToggle.isChecked();
 			params.showFps = binding.showFpsToggle.isChecked();
+			params.frameGenShowTiming = binding.frameGenShowTimingToggle.isChecked();
 			params.fpsLimit = parseInt(binding.fpsLimit.getText().toString());
 
 			try {

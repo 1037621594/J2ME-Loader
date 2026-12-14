@@ -99,6 +99,10 @@ public class ProfileModel {
 	@SerializedName("FrameGenScale")
 	public int frameGenScale;
 
+	/** Show snapshot, motion estimation and GL submission timings in the overlay */
+	@SerializedName("FrameGenShowTiming")
+	public boolean frameGenShowTiming;
+
 	@SerializedName("ParallelRedrawScreen")
 	public boolean parallelRedrawScreen;
 

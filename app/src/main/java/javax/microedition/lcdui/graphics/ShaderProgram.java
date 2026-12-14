@@ -35,6 +35,7 @@ public class ShaderProgram {
 	private static final String VERTEX = "shaders/simple.vsh";
 	private static final String FRAGMENT = "shaders/simple.fsh";
 
+	public int id;
 	public int aTexCoord;
 	public int uTextureUnit;
 	public int aPosition;
@@ -87,6 +88,7 @@ public class ShaderProgram {
 			String errorString = GLU.gluErrorString(error);
 			Log.e(TAG, "init program: glError " + errorString);
 		}
+		id = program;
 		aPosition = glGetAttribLocation(program, "a_position");
 		aTexCoord = glGetAttribLocation(program, "a_texcoord0");
 		uTextureUnit = glGetUniformLocation(program, "sampler0");

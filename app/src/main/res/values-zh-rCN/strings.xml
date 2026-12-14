@@ -92,6 +92,7 @@
     <string name="pref_frame_gen_scale_auto">自动</string>
     <string name="pref_frame_gen_scale_native">原始（1×）</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">保持像素硬边</string>
+    <string name="PREF_FRAME_GEN_SHOW_TIMING">显示帧生成耗时</string>
     <string name="action_frame_gen">帧生成</string>
     <string name="frame_gen_unavailable">帧生成不可用：%1$s</string>
     <string name="turbo_mode">极速模式（不限帧率）</string>

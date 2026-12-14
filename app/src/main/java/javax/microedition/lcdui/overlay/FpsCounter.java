@@ -17,10 +17,12 @@ package javax.microedition.lcdui.overlay;
 
 import android.view.View;
 
+import java.util.Locale;
 import java.util.Timer;
 import java.util.TimerTask;
 
 import javax.microedition.lcdui.graphics.CanvasWrapper;
+import javax.microedition.lcdui.graphics.FrameInterpolator;
 
 public class FpsCounter extends TimerTask implements Layer {
 
@@ -30,6 +32,10 @@ public class FpsCounter extends TimerTask implements Layer {
 	private int totalFrameCount;
 	private int totalGameFrameCount;
 	private volatile boolean showGameFps;
+	private volatile boolean showFps = true;
+	private volatile boolean showTiming;
+	private volatile FrameInterpolator frameInterpolator;
+	private volatile String timingText;
 	private final Timer timer;
 
 	public FpsCounter(View view) {
@@ -43,6 +49,14 @@ public class FpsCounter extends TimerTask implements Layer {
 		prevGameFrameCount = String.valueOf(totalGameFrameCount);
 		totalFrameCount = 0;
 		totalGameFrameCount = 0;
+		FrameInterpolator interpolator = frameInterpolator;
+		if (showTiming && interpolator != null) {
+			FrameInterpolator.Timing timing = interpolator.consumeTiming();
+			timingText = String.format(Locale.ROOT, "S %.2f  M %.2f  G %.2f ms  %dx",
+					timing.snapshotMs, timing.motionMs, timing.drawMs, timing.outputScale);
+		} else {
+			timingText = null;
+		}
 		view.postInvalidate();
 	}
 
@@ -68,12 +82,32 @@ public class FpsCounter extends TimerTask implements Layer {
 		this.showGameFps = showGameFps;
 	}
 
+	public void setShowFps(boolean showFps) {
+		this.showFps = showFps;
+	}
+
+	public void setShowTiming(boolean showTiming) {
+		this.showTiming = showTiming;
+		if (!showTiming) timingText = null;
+	}
+
+	public void setFrameInterpolator(FrameInterpolator frameInterpolator) {
+		this.frameInterpolator = frameInterpolator;
+	}
+
 	public void paint(CanvasWrapper g) {
 		g.setFillColor(0x90000000);
 		g.setTextColor(0xFF00FF00);
-		g.drawBackgroundedText(showGameFps
-				? prevGameFrameCount + " / " + prevFrameCount
-				: prevFrameCount);
+		float top = 0;
+		if (showFps) {
+			g.drawBackgroundedText(showGameFps
+					? prevGameFrameCount + " / " + prevFrameCount
+					: prevFrameCount);
+			top += g.getTextHeight();
+		}
+		if (showTiming && timingText != null) {
+			g.drawBackgroundedText(timingText, top);
+		}
 	}
 
 	public void stop() {

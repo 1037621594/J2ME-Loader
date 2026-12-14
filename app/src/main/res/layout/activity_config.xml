@@ -483,6 +483,16 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/frame_gen_scale_hint" />
 
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/frame_gen_show_timing_toggle"
+                style="@style/SwitchStyle"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/height_config_row"
+                android:checked="false"
+                android:text="@string/PREF_FRAME_GEN_SHOW_TIMING"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_pixel_snap_toggle" />
 
             <TextView
                 android:id="@+id/fps_limit_hint"
@@ -496,7 +506,7 @@
                 android:textSize="15sp"
                 app:layout_constraintEnd_toStartOf="@+id/barrier_screen_config"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/frame_gen_pixel_snap_toggle"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_show_timing_toggle"
                 app:layout_constraintWidth_min="wrap" />
 
             <EditText
@@ -513,7 +523,7 @@
                 android:textDirection="ltr"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toEndOf="@+id/barrier_screen_config"
-                app:layout_constraintTop_toBottomOf="@+id/frame_gen_pixel_snap_toggle"
+                app:layout_constraintTop_toBottomOf="@+id/frame_gen_show_timing_toggle"
                 tools:ignore="UnusedAttribute" />
 
             <androidx.constraintlayout.widget.Barrier

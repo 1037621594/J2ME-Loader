@@ -10,44 +10,54 @@ final class RegionMotion {
 	private static final int RADIUS = 16;
 	private static final int MAX_REGIONS = 32;
 	private static final int SAMPLE_COUNT = 64;
+	private static final int MIN_CHANGED_PIXELS = 8;
+	private static final float SCENE_CUT_THRESHOLD = 24f;
 	private static final int PREVIOUS = 1;
 	private static final int CURRENT = 2;
 	private final Rect[] regions = new Rect[MAX_REGIONS];
 	private final Rect bounds = new Rect();
 	private final int[] samples = new int[SAMPLE_COUNT * 2];
+	private final int[] sampleColumns = new int[SAMPLE_COUNT * 2];
+	private final int[] sampleRows = new int[SAMPLE_COUNT * 2];
 	private final int[] shiftOffsets = new int[(RADIUS + 1) * (RADIUS + 1)];
 	private final int width;
 	private final int height;
 	private final byte[] coverage;
-	private final int[] previousPixels;
-	private final int[] currentPixels;
 	private final ByteBuffer field;
 	private int count;
 	private int motionX;
 	private int motionY;
+	private int changedPixels;
+	private long diffSum;
+	private int diffSamples;
+
+	static final class Estimate {
+		boolean eligible;
+		ByteBuffer field;
+		int changedPixels;
+		int acceptedRegions;
+		float meanDiff;
+	}
 
 	RegionMotion(int width, int height) {
 		this.width = width;
 		this.height = height;
 		coverage = new byte[width * height];
-		previousPixels = new int[width * height];
-		currentPixels = new int[width * height];
 		field = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.BIG_ENDIAN);
 		for (int index = 0; index < regions.length; index++) {
 			regions[index] = new Rect();
 		}
 	}
 
-	void snapshot(int[] previous, int[] current) {
-		System.arraycopy(previous, 0, previousPixels, 0, previousPixels.length);
-		System.arraycopy(current, 0, currentPixels, 0, currentPixels.length);
-	}
-
-	ByteBuffer estimate(int blockSize, int scale) {
-		int[] previous = previousPixels;
-		int[] current = currentPixels;
-		if (!collectRegions(previous, current, blockSize)) {
-			return null;
+	Estimate estimate(int[] previous, int[] current, int blockSize, int scale) {
+		Estimate result = new Estimate();
+		boolean collected = collectRegions(previous, current, blockSize);
+		result.changedPixels = changedPixels;
+		result.meanDiff = diffSamples == 0 ? 0f : (float) diffSum / diffSamples;
+		result.eligible = collected && changedPixels >= MIN_CHANGED_PIXELS
+				&& result.meanDiff <= SCENE_CUT_THRESHOLD;
+		if (!result.eligible) {
+			return result;
 		}
 		Arrays.fill(coverage, (byte) 0);
 		boolean accepted = false;
@@ -67,13 +77,18 @@ final class RegionMotion {
 				}
 				if (scroll) region.set(0, 0, width, height);
 				writeRegion(region, scroll);
+				result.acceptedRegions++;
 			}
 		}
-		return accepted ? field : null;
+		result.field = accepted ? field : null;
+		return result;
 	}
 
 	private boolean collectRegions(int[] previous, int[] current, int blockSize) {
 		count = 0;
+		changedPixels = 0;
+		diffSum = 0;
+		diffSamples = 0;
 		for (int top = 0; top < height; top += blockSize) {
 			int bottom = Math.min(top + blockSize, height);
 			for (int left = 0; left < width; left += blockSize) {
@@ -82,7 +97,16 @@ final class RegionMotion {
 				for (int row = top; row < bottom; row++) {
 					for (int col = left; col < right; col++) {
 						int pixel = row * width + col;
+						if ((pixel & 3) == 0) diffSamples += 3;
 						if (previous[pixel] != current[pixel]) {
+							changedPixels++;
+							if ((pixel & 3) == 0) {
+								int p = previous[pixel];
+								int q = current[pixel];
+								diffSum += Math.abs(((p >> 16) & 0xff) - ((q >> 16) & 0xff))
+										+ Math.abs(((p >> 8) & 0xff) - ((q >> 8) & 0xff))
+										+ Math.abs((p & 0xff) - (q & 0xff));
+							}
 							bounds.union(col, row, col + 1, row + 1);
 						}
 					}
@@ -124,24 +148,47 @@ final class RegionMotion {
 				if (previous[pixel] == current[pixel]) continue;
 				accumulator += size;
 				if (accumulator >= changes) {
-					samples[sample++] = pixel;
+					samples[sample] = pixel;
+					sampleColumns[sample] = col;
+					sampleRows[sample] = row;
+					sample++;
 					accumulator -= changes;
 				}
 			}
 		}
-		int best = 0;
-		int second = 0;
 		int rangeX = Math.min(RADIUS, region.width() - 1);
 		int rangeY = Math.min(RADIUS, region.height() - 1);
-		for (int vertical = -rangeY; vertical <= rangeY; vertical++) {
-			for (int horizontal = -rangeX; horizontal <= rangeX; horizontal++) {
+		if (blockSize != 4 && (rangeX > 1 || rangeY > 1)) {
+			if (searchMotion(region, previous, current, size,
+					-rangeX, -rangeY, rangeX, rangeY, 2)) {
+				int coarseX = motionX;
+				int coarseY = motionY;
+				if (searchMotion(region, previous, current, size,
+						Math.max(-rangeX, coarseX - 1), Math.max(-rangeY, coarseY - 1),
+						Math.min(rangeX, coarseX + 1), Math.min(rangeY, coarseY + 1), 1)) {
+					return true;
+				}
+			}
+		}
+		return searchMotion(region, previous, current, size,
+				-rangeX, -rangeY, rangeX, rangeY, 1);
+	}
+
+	private boolean searchMotion(Rect region, int[] previous, int[] current, int size,
+			int left, int top, int right, int bottom, int step) {
+		int best = 0;
+		int second = 0;
+		int bestX = 0;
+		int bestY = 0;
+		for (int vertical = top; vertical <= bottom; vertical += step) {
+			for (int horizontal = left; horizontal <= right; horizontal += step) {
 				if (horizontal == 0 && vertical == 0) continue;
 				int offset = vertical * width + horizontal;
 				int score = 0;
 				for (int index = 0; index < size; index++) {
 					int pixel = samples[index];
-					int col = pixel % width;
-					int row = pixel / width;
+					int col = sampleColumns[index];
+					int row = sampleRows[index];
 					if (region.contains(col + horizontal, row + vertical)) {
 						score += support(previous, current, pixel, pixel + offset);
 					}
@@ -152,13 +199,15 @@ final class RegionMotion {
 				if (score > best) {
 					second = best;
 					best = score;
-					motionX = horizontal;
-					motionY = vertical;
+					bestX = horizontal;
+					bestY = vertical;
 				} else {
 					second = Math.max(second, score);
 				}
 			}
 		}
+		motionX = bestX;
+		motionY = bestY;
 		return best >= size * 3 && best - second >= Math.max(1, best / 40);
 	}
 

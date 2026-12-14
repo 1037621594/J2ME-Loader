@@ -106,6 +106,7 @@
     <string name="pref_frame_gen_scale_auto">Auto</string>
     <string name="pref_frame_gen_scale_native">Original (1×)</string>
     <string name="PREF_FRAME_GEN_PIXEL_SNAP">Keep pixel edges</string>
+    <string name="PREF_FRAME_GEN_SHOW_TIMING">Show frame generation timings</string>
     <string name="action_frame_gen">Frame generation</string>
     <string name="frame_gen_unavailable">Frame generation is unavailable: %1$s</string>
     <string name="turbo_mode">Turbo mode (unlimited FPS)</string>
